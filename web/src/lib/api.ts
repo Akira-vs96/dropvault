@@ -1,6 +1,10 @@
 import type { Group, GroupMember, GroupVisibility, Item, PublicGroup, TokenResponse, User } from "./types";
 
-export const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+export const API_BASE =
+  process.env.NEXT_PUBLIC_API_URL ||
+  (typeof window !== "undefined" && window.location.hostname === "localhost"
+    ? "http://localhost:8000"
+    : "https://dropvault-api-fjhd.onrender.com");
 
 const ACCESS_KEY = "dropvault_access_token";
 const REFRESH_KEY = "dropvault_refresh_token";

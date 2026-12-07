@@ -1,0 +1,159 @@
+"use client";
+
+import * as React from "react";
+import { useParams, usePathname, useRouter } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Copy, Eye, FolderLock, Loader2, Settings2, Share2, UploadCloud } from "lucide-react";
+import { toast } from "sonner";
+import { AppShell } from "@/components/app-shell";
+import { GroupSettingsModal } from "@/components/group-settings-modal";
+import { ItemCard } from "@/components/item-card";
+import { QuickDropBox } from "@/components/quick-drop-box";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { api, getStoredTokens } from "@/lib/api";
+
+export function GroupClientPage() {
+  const params = useParams<{ id: string }>();
+  const pathname = usePathname();
+  const segments = pathname.split("/").filter(Boolean);
+  const groupId = (segments[0] === "groups" && segments[1] && segments[1] !== "_") ? segments[1] : params.id;
+  const router = useRouter();
+  const qc = useQueryClient();
+  const [settingsOpen, setSettingsOpen] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!getStoredTokens().access) router.replace("/login");
+  }, [router]);
+
+  const userQ = useQuery({ queryKey: ["me"], queryFn: api.me });
+  const groupsQ = useQuery({ queryKey: ["groups"], queryFn: api.listGroups, enabled: !!userQ.data });
+  const groupQ = useQuery({
+    queryKey: ["group", groupId],
+    queryFn: () => api.getGroup(groupId),
+    enabled: !!userQ.data && !!groupId && groupId !== "_",
+  });
+  const membersQ = useQuery({
+    queryKey: ["group-members", groupId],
+    queryFn: () => api.listMembers(groupId),
+    enabled: !!userQ.data && !!groupId && groupId !== "_",
+  });
+  const itemsQ = useQuery({
+    queryKey: ["group-items", groupId],
+    queryFn: () => api.listItems({ scope: "group", group_id: groupId }),
+    enabled: !!userQ.data && !!groupId && groupId !== "_",
+  });
+
+  if (!userQ.data || groupQ.isLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  if (!groupQ.data) {
+    return (
+      <AppShell user={userQ.data} groups={groupsQ.data ?? []} onRefreshGroups={() => qc.invalidateQueries({ queryKey: ["groups"] })}>
+        <div className="rounded-2xl border border-border p-12 text-center">
+          <p className="text-sm font-medium">Group not found or access denied</p>
+        </div>
+      </AppShell>
+    );
+  }
+
+  const group = groupQ.data;
+  const canEdit = group.my_role === "owner" || group.my_role === "editor";
+  const items = itemsQ.data ?? [];
+
+  function refreshAll() {
+    qc.invalidateQueries({ queryKey: ["group", groupId] });
+    qc.invalidateQueries({ queryKey: ["group-items", groupId] });
+    qc.invalidateQueries({ queryKey: ["group-members", groupId] });
+    qc.invalidateQueries({ queryKey: ["groups"] });
+    qc.invalidateQueries({ queryKey: ["me"] });
+  }
+
+  async function copyGuestLink() {
+    const url = `${window.location.origin}/s/${group.public_token}`;
+    await navigator.clipboard.writeText(url);
+    toast.success("Guest link copied!");
+  }
+
+  return (
+    <AppShell user={userQ.data} groups={groupsQ.data ?? []} onRefreshGroups={() => qc.invalidateQueries({ queryKey: ["groups"] })}>
+      <div className="space-y-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-2xl font-semibold tracking-tight">{group.name}</h1>
+              {group.visibility === "private" && (
+                <Badge variant="secondary">
+                  <FolderLock className="h-3 w-3" /> Private
+                </Badge>
+              )}
+              {group.visibility === "public_view" && (
+                <Badge variant="success">
+                  <Eye className="h-3 w-3" /> Public View (No Login)
+                </Badge>
+              )}
+              {group.visibility === "public_drop" && (
+                <Badge variant="default">
+                  <UploadCloud className="h-3 w-3" /> Public Drop (Guest Upload)
+                </Badge>
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {group.description || `${group.member_count} members · Your role: ${group.my_role}`}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {group.visibility !== "private" && (
+              <Button type="button" variant="secondary" size="sm" onClick={copyGuestLink}>
+                <Copy className="h-3.5 w-3.5" /> Copy Guest Link
+              </Button>
+            )}
+            <Button type="button" size="sm" onClick={() => setSettingsOpen(true)}>
+              <Settings2 className="h-3.5 w-3.5" /> Access & Members
+            </Button>
+          </div>
+        </div>
+
+        {canEdit ? (
+          <QuickDropBox groupId={group.id} onDropped={refreshAll} />
+        ) : (
+          <div className="rounded-xl border border-border bg-muted/40 px-4 py-3 text-xs text-muted-foreground">
+            You have <strong>viewer</strong> access in this group. You can view, copy, download, and favorite items.
+          </div>
+        )}
+
+        {items.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-border p-12 text-center">
+            <Share2 className="mx-auto mb-2 h-6 w-6 text-muted-foreground" />
+            <p className="text-sm font-medium">This shared group is empty</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Drop a file, link, or note above — or share the guest/invite link via Access & Members.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {items.map((item) => (
+              <ItemCard key={item.id} item={item} canEdit={canEdit} onChanged={refreshAll} />
+            ))}
+          </div>
+        )}
+      </div>
+
+      {settingsOpen && (
+        <GroupSettingsModal
+          group={group}
+          members={membersQ.data ?? []}
+          currentUserId={userQ.data.id}
+          onClose={() => setSettingsOpen(false)}
+          onUpdated={refreshAll}
+        />
+      )}
+    </AppShell>
+  );
+}
