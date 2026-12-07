@@ -1,0 +1,196 @@
+from datetime import datetime
+from typing import Literal
+import uuid
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+
+# ---------- Auth ----------
+class UserRegisterRequest(BaseModel):
+    email: EmailStr
+    username: str = Field(min_length=3, max_length=32, pattern=r"^[a-zA-Z0-9_.-]+$")
+    password: str = Field(min_length=6, max_length=128)
+    display_name: str | None = Field(default=None, max_length=64)
+
+
+class UserLoginRequest(BaseModel):
+    login: str = Field(min_length=1, description="Email or username")
+    password: str = Field(min_length=1)
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str
+
+
+class UserUpdateRequest(BaseModel):
+    display_name: str | None = Field(default=None, max_length=64)
+
+
+class UserResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    email: str
+    username: str
+    display_name: str | None
+    storage_used_bytes: int
+    storage_quota_bytes: int
+    created_at: datetime
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+    user: UserResponse
+
+
+# ---------- Storage ----------
+class PresignUploadRequest(BaseModel):
+    file_name: str = Field(min_length=1, max_length=255)
+    file_mime: str = Field(default="application/octet-stream", max_length=128)
+    file_size: int = Field(gt=0)
+    group_id: uuid.UUID | None = None
+
+
+class GuestPresignUploadRequest(BaseModel):
+    file_name: str = Field(min_length=1, max_length=255)
+    file_mime: str = Field(default="application/octet-stream", max_length=128)
+    file_size: int = Field(gt=0)
+
+
+class PresignUploadResponse(BaseModel):
+    upload_url: str
+    file_key: str
+    expires_in: int
+
+
+class DownloadUrlResponse(BaseModel):
+    download_url: str
+    expires_in: int
+
+
+# ---------- Items ----------
+ItemType = Literal["text", "link", "file"]
+
+
+class ItemCreateRequest(BaseModel):
+    type: ItemType
+    title: str | None = Field(default=None, max_length=255)
+    content: str | None = None
+    group_id: uuid.UUID | None = None
+    file_key: str | None = None
+    file_name: str | None = None
+    file_mime: str | None = None
+    file_size: int | None = None
+    tags: list[str] = Field(default_factory=list, max_length=20)
+    is_pinned: bool = False
+
+
+class GuestItemCreateRequest(BaseModel):
+    type: ItemType
+    title: str | None = Field(default=None, max_length=255)
+    content: str | None = None
+    guest_author_name: str | None = Field(default="Guest", max_length=48)
+    file_key: str | None = None
+    file_name: str | None = None
+    file_mime: str | None = None
+    file_size: int | None = None
+    tags: list[str] = Field(default_factory=list, max_length=10)
+
+
+class ItemUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=255)
+    content: str | None = None
+    tags: list[str] | None = Field(default=None, max_length=20)
+    is_pinned: bool | None = None
+
+
+class ItemResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    owner_id: uuid.UUID | None
+    author_name: str | None = None
+    guest_author_name: str | None
+    group_id: uuid.UUID | None
+    group_name: str | None = None
+    type: str
+    title: str | None
+    content: str | None
+    og_title: str | None
+    og_description: str | None
+    og_image: str | None
+    og_favicon: str | None
+    file_key: str | None
+    file_name: str | None
+    file_mime: str | None
+    file_size: int | None
+    tags: list[str]
+    is_pinned: bool
+    is_favorite: bool = False
+    created_at: datetime
+    updated_at: datetime
+
+
+# ---------- Groups ----------
+GroupVisibility = Literal["private", "public_view", "public_drop"]
+GroupRole = Literal["owner", "editor", "viewer"]
+InviteRole = Literal["editor", "viewer"]
+
+
+class GroupCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    description: str | None = Field(default=None, max_length=300)
+    visibility: GroupVisibility = "private"
+    default_invite_role: InviteRole = "editor"
+
+
+class GroupUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    description: str | None = Field(default=None, max_length=300)
+    visibility: GroupVisibility | None = None
+    default_invite_role: InviteRole | None = None
+
+
+class GroupMemberInviteRequest(BaseModel):
+    identifier: str = Field(min_length=1, description="Username or email")
+    role: InviteRole = "editor"
+
+
+class GroupMemberRoleUpdateRequest(BaseModel):
+    role: InviteRole
+
+
+class GroupMemberResponse(BaseModel):
+    id: uuid.UUID
+    user_id: uuid.UUID
+    username: str
+    email: str
+    display_name: str | None
+    role: str
+    joined_at: datetime
+
+
+class GroupResponse(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str | None
+    owner_id: uuid.UUID
+    visibility: str
+    invite_token: str
+    default_invite_role: str
+    public_token: str
+    my_role: str | None = None
+    member_count: int = 0
+    item_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class PublicGroupResponse(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str | None
+    visibility: str
+    public_token: str
+    items: list[ItemResponse]

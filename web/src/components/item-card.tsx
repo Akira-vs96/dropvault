@@ -1,0 +1,231 @@
+"use client";
+
+import * as React from "react";
+import {
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  FileText,
+  Globe,
+  Pin,
+  Star,
+  Trash2,
+  User as UserIcon,
+} from "lucide-react";
+import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { api } from "@/lib/api";
+import type { Item } from "@/lib/types";
+import { formatBytes, formatRelativeTime } from "@/lib/utils";
+
+interface ItemCardProps {
+  item: Item;
+  publicToken?: string | null;
+  canEdit?: boolean;
+  showFavorite?: boolean;
+  onChanged: () => void;
+}
+
+export function ItemCard({
+  item,
+  publicToken = null,
+  canEdit = true,
+  showFavorite = true,
+  onChanged,
+}: ItemCardProps) {
+  const [copied, setCopied] = React.useState(false);
+
+  async function handleCopy() {
+    const val = item.content || item.file_name || item.title || "";
+    if (!val) return;
+    await navigator.clipboard.writeText(val);
+    setCopied(true);
+    toast.success("Copied to clipboard");
+    setTimeout(() => setCopied(false), 1500);
+  }
+
+  async function handleDownload() {
+    try {
+      const res = publicToken
+        ? await api.guestDownloadUrl(publicToken, item.id)
+        : await api.getDownloadUrl(item.id);
+      if (res.download_url.includes("storage.local.dropvault")) {
+        toast.info("Storage key ready (configure R2 keys for live file download)");
+        return;
+      }
+      window.open(res.download_url, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Download failed");
+    }
+  }
+
+  async function togglePin() {
+    try {
+      await api.updateItem(item.id, { is_pinned: !item.is_pinned });
+      onChanged();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update pin");
+    }
+  }
+
+  async function toggleFavorite() {
+    try {
+      if (item.is_favorite) {
+        await api.removeFavorite(item.id);
+        toast.success("Removed from favorites");
+      } else {
+        await api.addFavorite(item.id);
+        toast.success("Added to favorites");
+      }
+      onChanged();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update favorite");
+    }
+  }
+
+  async function handleDelete() {
+    try {
+      await api.deleteItem(item.id);
+      toast.success("Item deleted");
+      onChanged();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Delete failed");
+    }
+  }
+
+  return (
+    <div className="group flex flex-col justify-between rounded-2xl border border-border bg-card p-4 transition-colors hover:border-primary/40">
+      <div>
+        <div className="mb-2.5 flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge variant={item.type === "link" ? "default" : item.type === "file" ? "success" : "secondary"}>
+              {item.type.toUpperCase()}
+            </Badge>
+            {item.is_pinned && (
+              <Badge variant="warning">
+                <Pin className="h-3 w-3" /> Pinned
+              </Badge>
+            )}
+            {item.group_name && <Badge variant="outline">{item.group_name}</Badge>}
+          </div>
+          <span className="text-xs text-muted-foreground">{formatRelativeTime(item.created_at)}</span>
+        </div>
+
+        {(item.title || item.og_title || item.file_name) && (
+          <h3 className="mb-1.5 line-clamp-2 text-sm font-semibold text-foreground">
+            {item.title || item.og_title || item.file_name}
+          </h3>
+        )}
+
+        {item.type === "text" && item.content && (
+          <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/60 p-3 font-mono text-xs text-foreground/90">
+            {item.content}
+          </pre>
+        )}
+
+        {item.type === "link" && item.content && (
+          <div className="space-y-2">
+            {item.og_image && (
+              <img
+                src={item.og_image}
+                alt={item.og_title || "Link preview"}
+                className="h-36 w-full rounded-lg border border-border object-cover"
+              />
+            )}
+            {item.og_description && (
+              <p className="line-clamp-2 text-xs text-muted-foreground">{item.og_description}</p>
+            )}
+            <a
+              href={item.content}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex max-w-full items-center gap-1.5 truncate text-xs text-primary hover:underline"
+            >
+              {item.og_favicon ? (
+                <img src={item.og_favicon} alt="" className="h-3.5 w-3.5 rounded-sm" />
+              ) : (
+                <Globe className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span className="truncate">{item.content}</span>
+              <ExternalLink className="h-3 w-3 shrink-0" />
+            </a>
+          </div>
+        )}
+
+        {item.type === "file" && (
+          <div className="flex items-center justify-between rounded-xl border border-border bg-muted/40 p-3">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
+                <FileText className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-xs font-medium">{item.file_name}</p>
+                <p className="text-[11px] text-muted-foreground">
+                  {formatBytes(item.file_size)} · {item.file_mime || "file"}
+                </p>
+              </div>
+            </div>
+            <Button type="button" size="sm" variant="secondary" onClick={handleDownload}>
+              <Download className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        )}
+
+        {item.tags?.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-1">
+            {item.tags.map((t) => (
+              <span key={t} className="rounded-md bg-secondary px-2 py-0.5 text-[11px] text-secondary-foreground">
+                #{t}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="mt-3 flex items-center justify-between border-t border-border/60 pt-2.5">
+        <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+          <UserIcon className="h-3 w-3" />
+          {item.guest_author_name ? `${item.guest_author_name} (Guest)` : item.author_name || "You"}
+        </span>
+
+        <div className="flex items-center gap-1">
+          {item.type !== "file" && (
+            <Button type="button" variant="ghost" size="icon" onClick={handleCopy} title="Copy">
+              {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+            </Button>
+          )}
+          {showFavorite && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={toggleFavorite}
+              title={item.is_favorite ? "Unfavorite" : "Favorite"}
+            >
+              <Star className={`h-3.5 w-3.5 ${item.is_favorite ? "fill-amber-400 text-amber-400" : ""}`} />
+            </Button>
+          )}
+          {canEdit && (
+            <>
+              <Button type="button" variant="ghost" size="icon" onClick={togglePin} title="Pin">
+                <Pin className={`h-3.5 w-3.5 ${item.is_pinned ? "text-primary" : ""}`} />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={handleDelete}
+                title="Delete"
+                className="hover:text-destructive"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

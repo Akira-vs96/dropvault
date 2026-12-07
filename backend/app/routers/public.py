@@ -1,0 +1,138 @@
+import uuid
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.config import get_settings
+from app.core.database import get_db
+from app.core.deps import serialize_items
+from app.models.models import Group, Item
+from app.routers.items import _enrich_opengraph_bg
+from app.schemas.schemas import (
+    DownloadUrlResponse,
+    GuestItemCreateRequest,
+    GuestPresignUploadRequest,
+    ItemResponse,
+    PresignUploadResponse,
+    PublicGroupResponse,
+)
+from app.services.storage import (
+    build_file_key,
+    create_presigned_download_url,
+    create_presigned_upload_url,
+)
+
+router = APIRouter(prefix="/api/public/groups", tags=["public-guest"])
+settings = get_settings()
+
+
+async def _get_public_group(db: AsyncSession, public_token: str) -> Group:
+    res = await db.execute(select(Group).where(Group.public_token == public_token))
+    group = res.scalar_one_or_none()
+    if not group or group.visibility == "private":
+        raise HTTPException(status_code=404, detail="Public group not found or access is private")
+    return group
+
+
+@router.get("/{public_token}", response_model=PublicGroupResponse)
+async def get_public_group(public_token: str, db: AsyncSession = Depends(get_db)):
+    group = await _get_public_group(db, public_token)
+    res = await db.execute(
+        select(Item)
+        .where(Item.group_id == group.id)
+        .order_by(Item.is_pinned.desc(), Item.created_at.desc())
+        .limit(100)
+    )
+    items = list(res.scalars().all())
+    serialized = await serialize_items(db, items, current_user_id=None)
+    return PublicGroupResponse(
+        id=group.id,
+        name=group.name,
+        description=group.description,
+        visibility=group.visibility,
+        public_token=group.public_token,
+        items=serialized,
+    )
+
+
+@router.post("/{public_token}/presign-upload", response_model=PresignUploadResponse)
+async def guest_presign_upload(
+    public_token: str,
+    payload: GuestPresignUploadRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    group = await _get_public_group(db, public_token)
+    if group.visibility != "public_drop":
+        raise HTTPException(status_code=403, detail="This shared group is view-only for guests")
+    if payload.file_size > settings.GUEST_MAX_FILE_SIZE_BYTES:
+        raise HTTPException(status_code=413, detail="Guest file exceeds 25 MB limit")
+
+    file_key = build_file_key(f"groups/{group.id}/guest", payload.file_name)
+    upload_url = create_presigned_upload_url(file_key, payload.file_mime)
+    return PresignUploadResponse(
+        upload_url=upload_url,
+        file_key=file_key,
+        expires_in=settings.PRESIGNED_EXPIRE_SECONDS,
+    )
+
+
+@router.post("/{public_token}/items", response_model=ItemResponse, status_code=status.HTTP_201_CREATED)
+async def guest_create_item(
+    public_token: str,
+    payload: GuestItemCreateRequest,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+):
+    group = await _get_public_group(db, public_token)
+    if group.visibility != "public_drop":
+        raise HTTPException(status_code=403, detail="This shared group is view-only for guests")
+
+    if payload.type in ("text", "link") and not (payload.content and payload.content.strip()):
+        raise HTTPException(status_code=400, detail="Content is required for text and link items")
+    if payload.type == "file" and not payload.file_key:
+        raise HTTPException(status_code=400, detail="file_key is required for file items")
+    if payload.file_size and payload.file_size > settings.GUEST_MAX_FILE_SIZE_BYTES:
+        raise HTTPException(status_code=413, detail="Guest file exceeds 25 MB limit")
+
+    clean_tags = list(dict.fromkeys(t.strip().lstrip("#") for t in payload.tags if t.strip()))[:10]
+    guest_name = (payload.guest_author_name or "Guest").strip()[:48] or "Guest"
+
+    item = Item(
+        owner_id=None,
+        guest_author_name=guest_name,
+        group_id=group.id,
+        type=payload.type,
+        title=payload.title.strip() if payload.title else None,
+        content=payload.content.strip() if payload.content else None,
+        file_key=payload.file_key,
+        file_name=payload.file_name,
+        file_mime=payload.file_mime,
+        file_size=payload.file_size,
+        tags=clean_tags,
+        is_pinned=False,
+    )
+    db.add(item)
+    await db.commit()
+    await db.refresh(item)
+
+    if item.type == "link" and item.content:
+        background_tasks.add_task(_enrich_opengraph_bg, item.id, item.content)
+
+    serialized = await serialize_items(db, [item], current_user_id=None)
+    return serialized[0]
+
+
+@router.get("/{public_token}/items/{item_id}/download-url", response_model=DownloadUrlResponse)
+async def guest_download_url(
+    public_token: str,
+    item_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    group = await _get_public_group(db, public_token)
+    item = await db.get(Item, item_id)
+    if not item or item.group_id != group.id:
+        raise HTTPException(status_code=404, detail="Item not found in this group")
+    if item.type != "file" or not item.file_key:
+        raise HTTPException(status_code=400, detail="Item is not a downloadable file")
+
+    url = create_presigned_download_url(item.file_key, item.file_name)
+    return DownloadUrlResponse(download_url=url, expires_in=settings.PRESIGNED_EXPIRE_SECONDS)

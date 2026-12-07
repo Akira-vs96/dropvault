@@ -1,0 +1,149 @@
+import React, { useState } from "react";
+import { ActivityIndicator, Alert, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import * as Clipboard from "expo-clipboard";
+import * as DocumentPicker from "expo-document-picker";
+import * as ImagePicker from "expo-image-picker";
+import { ClipboardPaste, FileUp, Image as ImageIcon, Send } from "lucide-react-native";
+import { mobileApi } from "@/lib/api";
+
+export default function DropScreen() {
+  const [text, setText] = useState("");
+  const [title, setTitle] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function pasteClipboard() {
+    const val = await Clipboard.getStringAsync();
+    if (val) setText(val);
+    else Alert.alert("Clipboard", "Clipboard is empty");
+  }
+
+  async function dropTextOrLink() {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    setBusy(true);
+    try {
+      const isUrl = /^https?:\/\/\S+$/i.test(trimmed);
+      await mobileApi.createItem({
+        type: isUrl ? "link" : "text",
+        title: title.trim() || null,
+        content: trimmed,
+      });
+      setText("");
+      setTitle("");
+      Alert.alert("Dropped!", isUrl ? "Link saved" : "Note saved");
+    } catch (e) {
+      Alert.alert("Error", e instanceof Error ? e.message : "Failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function uploadAsset(uri: string, name: string, mime: string, size: number) {
+    setBusy(true);
+    try {
+      const presign = await mobileApi.presignUpload(name, mime, size);
+      if (!presign.upload_url.includes("storage.local.dropvault")) {
+        const blobResp = await fetch(uri);
+        const blob = await blobResp.blob();
+        const putRes = await fetch(presign.upload_url, {
+          method: "PUT",
+          headers: { "Content-Type": mime },
+          body: blob,
+        });
+        if (!putRes.ok) throw new Error(`Upload failed (${putRes.status})`);
+      }
+      await mobileApi.createItem({
+        type: "file",
+        title: title.trim() || name,
+        file_key: presign.file_key,
+        file_name: name,
+        file_mime: mime,
+        file_size: size,
+      });
+      setTitle("");
+      Alert.alert("Uploaded!", `${name} synced to DropVault`);
+    } catch (e) {
+      Alert.alert("Upload Error", e instanceof Error ? e.message : "Failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function pickPhoto() {
+    const res = await ImagePicker.launchImageLibraryAsync({ quality: 0.9 });
+    if (res.canceled || !res.assets[0]) return;
+    const a = res.assets[0];
+    await uploadAsset(a.uri, a.fileName || `photo_${Date.now()}.jpg`, a.mimeType || "image/jpeg", a.fileSize || 102400);
+  }
+
+  async function pickFile() {
+    const res = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true });
+    if (res.canceled || !res.assets[0]) return;
+    const a = res.assets[0];
+    await uploadAsset(a.uri, a.name, a.mimeType || "application/octet-stream", a.size || 1024);
+  }
+
+  return (
+    <ScrollView className="flex-1 bg-[#09090B] pt-14 px-4">
+      <Text className="text-2xl font-bold text-[#FAFAFA]">Quick Drop</Text>
+      <Text className="text-xs text-[#A1A1AA] mb-5">Send text, links, photos, or documents instantly</Text>
+
+      <View className="bg-[#18181B] border border-[#27272A] rounded-2xl p-4 mb-4">
+        <TextInput
+          value={title}
+          onChangeText={setTitle}
+          placeholder="Optional title..."
+          placeholderTextColor="#71717A"
+          className="bg-[#09090B] border border-[#27272A] rounded-xl px-3 py-2.5 text-white text-xs mb-3"
+        />
+        <TextInput
+          value={text}
+          onChangeText={setText}
+          placeholder="Paste text, code, or https:// link..."
+          placeholderTextColor="#71717A"
+          multiline
+          numberOfLines={5}
+          textAlignVertical="top"
+          className="bg-[#09090B] border border-[#27272A] rounded-xl p-3 text-white text-sm min-h-[120px] mb-3"
+        />
+
+        <View className="flex-row gap-2">
+          <Pressable
+            onPress={pasteClipboard}
+            className="flex-1 flex-row items-center justify-center gap-2 bg-[#27272A] rounded-xl py-3"
+          >
+            <ClipboardPaste color="#FAFAFA" size={16} />
+            <Text className="text-white text-xs font-medium">Paste</Text>
+          </Pressable>
+          <Pressable
+            onPress={dropTextOrLink}
+            disabled={busy || !text.trim()}
+            className="flex-1 flex-row items-center justify-center gap-2 bg-[#6366F1] rounded-xl py-3"
+          >
+            {busy ? <ActivityIndicator color="#FFF" /> : <Send color="#FFF" size={16} />}
+            <Text className="text-white text-xs font-semibold">Drop Note/Link</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      <View className="flex-row gap-3">
+        <Pressable
+          onPress={pickPhoto}
+          disabled={busy}
+          className="flex-1 bg-[#18181B] border border-[#27272A] rounded-2xl p-4 items-center"
+        >
+          <ImageIcon color="#818CF8" size={24} />
+          <Text className="text-white text-xs font-medium mt-2">Pick Photo</Text>
+        </Pressable>
+        <Pressable
+          onPress={pickFile}
+          disabled={busy}
+          className="flex-1 bg-[#18181B] border border-[#27272A] rounded-2xl p-4 items-center"
+        >
+          <FileUp color="#10B981" size={24} />
+          <Text className="text-white text-xs font-medium mt-2">Pick File</Text>
+        </Pressable>
+      </View>
+    </ScrollView>
+  );
+}

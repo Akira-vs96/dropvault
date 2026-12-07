@@ -1,0 +1,29 @@
+{
+  "expo": {
+    "name": "DropVault",
+    "slug": "dropvault",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "dropvault",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "app.dropvault.mobile"
+    },
+    "android": {
+      "package": "app.dropvault.mobile",
+      "intentFilters": [
+        {
+          "action": "SEND",
+          "category": ["DEFAULT"],
+          "data": [{ "mimeType": "text/plain" }, { "mimeType": "*/*" }]
+        }
+      ]
+    },
+    "plugins": ["expo-router", "expo-secure-store"],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

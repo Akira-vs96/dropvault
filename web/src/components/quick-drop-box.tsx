@@ -1,0 +1,257 @@
+"use client";
+
+import * as React from "react";
+import { useDropzone } from "react-dropzone";
+import { ClipboardPaste, FileUp, Link2, Loader2, Send, Sparkles, Type } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { api } from "@/lib/api";
+import { looksLikeUrl } from "@/lib/utils";
+
+interface QuickDropBoxProps {
+  groupId?: string | null;
+  publicToken?: string | null;
+  onDropped: () => void;
+}
+
+export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: QuickDropBoxProps) {
+  const [text, setText] = React.useState("");
+  const [title, setTitle] = React.useState("");
+  const [tagsRaw, setTagsRaw] = React.useState("");
+  const [guestName, setGuestName] = React.useState("");
+  const [submitting, setSubmitting] = React.useState(false);
+  const [uploadProgress, setUploadProgress] = React.useState<string | null>(null);
+
+  const detectedUrl = looksLikeUrl(text);
+
+  const handleFiles = React.useCallback(
+    async (files: File[]) => {
+      if (!files.length) return;
+      setSubmitting(true);
+      try {
+        for (const file of files) {
+          setUploadProgress(`Uploading ${file.name}...`);
+          const mime = file.type || "application/octet-stream";
+          const presign = publicToken
+            ? await api.guestPresignUpload(publicToken, {
+                file_name: file.name,
+                file_mime: mime,
+                file_size: file.size,
+              })
+            : await api.presignUpload({
+                file_name: file.name,
+                file_mime: mime,
+                file_size: file.size,
+                group_id: groupId,
+              });
+
+          // Direct PUT to Cloudflare R2 Presigned URL
+          if (!presign.upload_url.includes("storage.local.dropvault")) {
+            const putRes = await fetch(presign.upload_url, {
+              method: "PUT",
+              headers: { "Content-Type": mime },
+              body: file,
+            });
+            if (!putRes.ok) {
+              throw new Error(`Direct upload failed (${putRes.status})`);
+            }
+          }
+
+          const tags = tagsRaw
+            .split(",")
+            .map((t) => t.trim())
+            .filter(Boolean);
+
+          if (publicToken) {
+            await api.guestCreateItem(publicToken, {
+              type: "file",
+              title: title.trim() || file.name,
+              file_key: presign.file_key,
+              file_name: file.name,
+              file_mime: mime,
+              file_size: file.size,
+              tags,
+              guest_author_name: guestName.trim() || "Guest",
+            });
+          } else {
+            await api.createItem({
+              type: "file",
+              title: title.trim() || file.name,
+              group_id: groupId,
+              file_key: presign.file_key,
+              file_name: file.name,
+              file_mime: mime,
+              file_size: file.size,
+              tags,
+            });
+          }
+        }
+        toast.success(files.length > 1 ? `Uploaded ${files.length} files` : `Uploaded ${files[0].name}`);
+        setTitle("");
+        setTagsRaw("");
+        onDropped();
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Upload failed");
+      } finally {
+        setSubmitting(false);
+        setUploadProgress(null);
+      }
+    },
+    [groupId, guestName, onDropped, publicToken, tagsRaw, title]
+  );
+
+  const { getRootProps, getInputProps, isDragActive, open } = useDropzone({
+    onDrop: handleFiles,
+    noClick: true,
+    noKeyboard: true,
+    disabled: submitting,
+  });
+
+  async function handleSubmitTextOrLink(e?: React.FormEvent) {
+    e?.preventDefault();
+    const content = text.trim();
+    if (!content) return;
+    setSubmitting(true);
+    try {
+      const tags = tagsRaw
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const itemType = looksLikeUrl(content) ? "link" : "text";
+      if (publicToken) {
+        await api.guestCreateItem(publicToken, {
+          type: itemType,
+          title: title.trim() || null,
+          content,
+          tags,
+          guest_author_name: guestName.trim() || "Guest",
+        });
+      } else {
+        await api.createItem({
+          type: itemType,
+          title: title.trim() || null,
+          content,
+          group_id: groupId,
+          tags,
+        });
+      }
+      setText("");
+      setTitle("");
+      setTagsRaw("");
+      toast.success(itemType === "link" ? "Link saved & fetching preview" : "Note dropped to vault");
+      onDropped();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save drop");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handlePasteClipboard() {
+    try {
+      const clip = await navigator.clipboard.readText();
+      if (clip) {
+        setText(clip);
+        toast.success("Pasted from clipboard");
+      } else {
+        toast.info("Clipboard is empty");
+      }
+    } catch {
+      toast.error("Clipboard permission denied");
+    }
+  }
+
+  return (
+    <form
+      onSubmit={handleSubmitTextOrLink}
+      {...getRootProps()}
+      className={`rounded-2xl border bg-card p-4 transition-all ${
+        isDragActive ? "border-primary ring-2 ring-primary/30 bg-primary/5" : "border-border"
+      }`}
+    >
+      <input {...getInputProps()} />
+      {publicToken && (
+        <div className="mb-3 flex items-center gap-2">
+          <Input
+            value={guestName}
+            onChange={(e) => setGuestName(e.target.value)}
+            placeholder="Your name (optional, defaults to Guest)"
+            className="max-w-xs h-8 text-xs"
+          />
+        </div>
+      )}
+
+      <div className="flex flex-col gap-2">
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+              handleSubmitTextOrLink();
+            }
+          }}
+          rows={3}
+          placeholder={
+            isDragActive
+              ? "Drop files anywhere here..."
+              : "Drop anything: paste text, code, a link (https://...), or drag & drop files..."
+          }
+          className="w-full resize-none bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+        />
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <Input
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Optional title..."
+            className="h-8 text-xs"
+          />
+          <Input
+            value={tagsRaw}
+            onChange={(e) => setTagsRaw(e.target.value)}
+            placeholder="Tags (comma separated: work, ios, docs)"
+            className="h-8 text-xs"
+          />
+        </div>
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="secondary" size="sm" onClick={open} disabled={submitting}>
+            <FileUp className="h-3.5 w-3.5" />
+            Upload File
+          </Button>
+          <Button type="button" variant="ghost" size="sm" onClick={handlePasteClipboard} disabled={submitting}>
+            <ClipboardPaste className="h-3.5 w-3.5" />
+            Paste
+          </Button>
+          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+            {detectedUrl ? (
+              <>
+                <Link2 className="h-3 w-3 text-primary" /> Link detected (OpenGraph)
+              </>
+            ) : (
+              <>
+                <Type className="h-3 w-3" /> Drag & drop supported
+              </>
+            )}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {uploadProgress && (
+            <span className="flex items-center gap-1.5 text-xs text-primary">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              {uploadProgress}
+            </span>
+          )}
+          <Button type="submit" size="sm" disabled={submitting || !text.trim()}>
+            {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+            Drop
+          </Button>
+        </div>
+      </div>
+    </form>
+  );
+}
