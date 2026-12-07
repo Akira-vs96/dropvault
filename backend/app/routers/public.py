@@ -1,10 +1,11 @@
+from datetime import datetime, timedelta, timezone
 import uuid
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.database import get_db
-from app.core.deps import serialize_items
+from app.core.deps import purge_expired_items, serialize_items
 from app.models.models import Group, Item
 from app.routers.items import _enrich_opengraph_bg
 from app.schemas.schemas import (
@@ -35,6 +36,7 @@ async def _get_public_group(db: AsyncSession, public_token: str) -> Group:
 
 @router.get("/{public_token}", response_model=PublicGroupResponse)
 async def get_public_group(public_token: str, db: AsyncSession = Depends(get_db)):
+    await purge_expired_items(db)
     group = await _get_public_group(db, public_token)
     res = await db.execute(
         select(Item)
@@ -95,6 +97,11 @@ async def guest_create_item(
 
     clean_tags = list(dict.fromkeys(t.strip().lstrip("#") for t in payload.tags if t.strip()))[:10]
     guest_name = (payload.guest_author_name or "Guest").strip()[:48] or "Guest"
+    expires_at = (
+        datetime.now(timezone.utc) + timedelta(minutes=payload.expires_in_minutes)
+        if payload.expires_in_minutes
+        else None
+    )
 
     item = Item(
         owner_id=None,
@@ -109,6 +116,7 @@ async def guest_create_item(
         file_size=payload.file_size,
         tags=clean_tags,
         is_pinned=False,
+        expires_at=expires_at,
     )
     db.add(item)
     await db.commit()

@@ -27,6 +27,7 @@ export interface Item {
   tags: string[];
   is_pinned: boolean;
   is_favorite: boolean;
+  expires_at?: string | null;
   author_name: string | null;
   guest_author_name: string | null;
   group_name: string | null;

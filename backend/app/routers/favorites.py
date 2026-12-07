@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
-from app.core.deps import ensure_can_access_item, get_current_user, serialize_items
+from app.core.deps import ensure_can_access_item, get_current_user, purge_expired_items, serialize_items
 from app.models.models import Favorite, Item, User
 from app.schemas.schemas import ItemResponse
 
@@ -15,6 +15,7 @@ async def list_favorites(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    await purge_expired_items(db)
     stmt = (
         select(Item)
         .join(Favorite, Favorite.item_id == Item.id)

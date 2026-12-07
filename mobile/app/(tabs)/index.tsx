@@ -123,10 +123,19 @@ export default function VaultScreen() {
                     </Pressable>
                   )}
                   <Pressable
-                    onPress={async () => {
-                      await mobileApi.deleteItem(item.id);
-                      load();
-                    }}
+                    onPress={() =>
+                      Alert.alert("Delete drop?", "This item will be permanently removed.", [
+                        { text: "Cancel", style: "cancel" },
+                        {
+                          text: "Delete",
+                          style: "destructive",
+                          onPress: async () => {
+                            await mobileApi.deleteItem(item.id);
+                            load();
+                          },
+                        },
+                      ])
+                    }
                   >
                     <Trash2 color="#F43F5E" size={18} />
                   </Pressable>

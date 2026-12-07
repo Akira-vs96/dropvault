@@ -98,6 +98,11 @@ export const api = {
   updateItem: (id: string, body: Record<string, unknown>) =>
     apiFetch<Item>(`/api/items/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteItem: (id: string) => apiFetch<void>(`/api/items/${id}`, { method: "DELETE" }),
+  bulkDeleteItems: (item_ids: string[]) =>
+    apiFetch<{ deleted: number }>("/api/items/bulk-delete", {
+      method: "POST",
+      body: JSON.stringify({ item_ids }),
+    }),
   presignUpload: (body: { file_name: string; file_mime: string; file_size: number; group_id?: string | null }) =>
     apiFetch<{ upload_url: string; file_key: string; expires_in: number }>("/api/storage/presign-upload", {
       method: "POST",

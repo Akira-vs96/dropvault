@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import uuid
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -7,6 +8,7 @@ from app.core.database import get_db
 from app.core.security import decode_token
 from app.models.models import Favorite, Group, GroupMember, Item, User
 from app.schemas.schemas import ItemResponse
+from app.services.storage import delete_object
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -122,8 +124,33 @@ async def serialize_items(
                 tags=list(it.tags or []),
                 is_pinned=it.is_pinned,
                 is_favorite=it.id in fav_ids,
+                expires_at=it.expires_at,
                 created_at=it.created_at,
                 updated_at=it.updated_at,
             )
         )
     return out
+
+
+async def remove_item_with_storage(db: AsyncSession, item: Item) -> None:
+    """Delete an item's R2 object, reclaim storage quota, and delete the DB row."""
+    if item.file_key:
+        delete_object(item.file_key)
+        if item.file_size and item.owner_id:
+            owner = await db.get(User, item.owner_id)
+            if owner:
+                owner.storage_used_bytes = max(0, owner.storage_used_bytes - item.file_size)
+    await db.delete(item)
+
+
+async def purge_expired_items(db: AsyncSession) -> int:
+    """Delete any expired drops and reclaim R2 storage & user quota."""
+    now = datetime.now(timezone.utc)
+    res = await db.execute(select(Item).where(Item.expires_at.is_not(None), Item.expires_at <= now))
+    expired = list(res.scalars().all())
+    if not expired:
+        return 0
+    for item in expired:
+        await remove_item_with_storage(db, item)
+    await db.commit()
+    return len(expired)

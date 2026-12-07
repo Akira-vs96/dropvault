@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useDropzone } from "react-dropzone";
-import { ClipboardPaste, FileUp, Link2, Loader2, Send, Sparkles, Type } from "lucide-react";
+import { ClipboardPaste, Clock, FileUp, Link2, Loader2, Send, Type } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,13 +15,23 @@ interface QuickDropBoxProps {
   onDropped: () => void;
 }
 
+const EXPIRATION_OPTIONS = [
+  { label: "Без автоудаления", value: "" },
+  { label: "Удалить через 15 мин", value: "15" },
+  { label: "Удалить через 1 час", value: "60" },
+  { label: "Удалить через 24 часа", value: "1440" },
+  { label: "Удалить через 7 дней", value: "10080" },
+];
+
 export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: QuickDropBoxProps) {
   const [text, setText] = React.useState("");
   const [title, setTitle] = React.useState("");
   const [tagsRaw, setTagsRaw] = React.useState("");
   const [guestName, setGuestName] = React.useState("");
+  const [expiresIn, setExpiresIn] = React.useState("");
   const [submitting, setSubmitting] = React.useState(false);
   const [uploadProgress, setUploadProgress] = React.useState<string | null>(null);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   const detectedUrl = looksLikeUrl(text);
 
@@ -30,8 +40,9 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
       if (!files.length) return;
       setSubmitting(true);
       try {
+        const expMins = expiresIn ? Number(expiresIn) : null;
         for (const file of files) {
-          setUploadProgress(`Uploading ${file.name}...`);
+          setUploadProgress(`Загрузка ${file.name}...`);
           const mime = file.type || "application/octet-stream";
           const presign = publicToken
             ? await api.guestPresignUpload(publicToken, {
@@ -46,7 +57,6 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
                 group_id: groupId,
               });
 
-          // Direct PUT to Cloudflare R2 Presigned URL
           if (!presign.upload_url.includes("storage.local.dropvault")) {
             const putRes = await fetch(presign.upload_url, {
               method: "PUT",
@@ -73,6 +83,7 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
               file_size: file.size,
               tags,
               guest_author_name: guestName.trim() || "Guest",
+              expires_in_minutes: expMins,
             });
           } else {
             await api.createItem({
@@ -84,10 +95,11 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
               file_mime: mime,
               file_size: file.size,
               tags,
+              expires_in_minutes: expMins,
             });
           }
         }
-        toast.success(files.length > 1 ? `Uploaded ${files.length} files` : `Uploaded ${files[0].name}`);
+        toast.success(files.length > 1 ? `Загружено файлов: ${files.length}` : `Загружен файл ${files[0].name}`);
         setTitle("");
         setTagsRaw("");
         onDropped();
@@ -98,10 +110,10 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
         setUploadProgress(null);
       }
     },
-    [groupId, guestName, onDropped, publicToken, tagsRaw, title]
+    [expiresIn, groupId, guestName, onDropped, publicToken, tagsRaw, title]
   );
 
-  const { getRootProps, getInputProps, isDragActive, open } = useDropzone({
+  const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop: handleFiles,
     noClick: true,
     noKeyboard: true,
@@ -119,6 +131,7 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
         .map((t) => t.trim())
         .filter(Boolean);
       const itemType = looksLikeUrl(content) ? "link" : "text";
+      const expMins = expiresIn ? Number(expiresIn) : null;
       if (publicToken) {
         await api.guestCreateItem(publicToken, {
           type: itemType,
@@ -126,6 +139,7 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
           content,
           tags,
           guest_author_name: guestName.trim() || "Guest",
+          expires_in_minutes: expMins,
         });
       } else {
         await api.createItem({
@@ -134,12 +148,13 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
           content,
           group_id: groupId,
           tags,
+          expires_in_minutes: expMins,
         });
       }
       setText("");
       setTitle("");
       setTagsRaw("");
-      toast.success(itemType === "link" ? "Link saved & fetching preview" : "Note dropped to vault");
+      toast.success(itemType === "link" ? "Ссылка сохранена" : "Заметка сохранена");
       onDropped();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to save drop");
@@ -153,12 +168,12 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
       const clip = await navigator.clipboard.readText();
       if (clip) {
         setText(clip);
-        toast.success("Pasted from clipboard");
+        toast.success("Вставлено из буфера");
       } else {
-        toast.info("Clipboard is empty");
+        toast.info("Буфер обмена пуст");
       }
     } catch {
-      toast.error("Clipboard permission denied");
+      toast.error("Нажмите на поле текста и вставьте вручную");
     }
   }
 
@@ -166,23 +181,35 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
     <form
       onSubmit={handleSubmitTextOrLink}
       {...getRootProps()}
-      className={`surface-card p-4 transition-all ${
-        isDragActive ? "border-primary/70 ring-2 ring-primary/25 bg-primary/5" : "focus-within:border-primary/35"
+      className={`surface-card p-3.5 sm:p-4 transition-all ${
+        isDragActive ? "border-primary/70 ring-2 ring-primary/25 bg-primary/5" : ""
       }`}
     >
       <input {...getInputProps()} />
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          const files = e.target.files ? Array.from(e.target.files) : [];
+          if (files.length) handleFiles(files);
+          e.target.value = "";
+        }}
+      />
+
       {publicToken && (
         <div className="mb-3 flex items-center gap-2">
           <Input
             value={guestName}
             onChange={(e) => setGuestName(e.target.value)}
-            placeholder="Your name (optional, defaults to Guest)"
-            className="max-w-xs h-8 text-xs"
+            placeholder="Ваше имя (необязательно)"
+            className="max-w-xs h-9 text-sm"
           />
         </div>
       )}
 
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-2.5">
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -194,52 +221,73 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
           rows={3}
           placeholder={
             isDragActive
-              ? "Drop files anywhere here..."
-              : "Drop anything: paste text, code, a link (https://...), or drag & drop files..."
+              ? "Отпустите файлы здесь..."
+              : "Напишите любой текст, код, заметку или вставьте ссылку (https://...)..."
           }
-          className="w-full resize-none bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+          className="w-full resize-y rounded-xl border border-input bg-white dark:border-border/70 dark:bg-muted/35 p-3 text-base sm:text-sm outline-none transition-all placeholder:text-muted-foreground/80 focus:border-primary focus:ring-2 focus:ring-primary/20"
         />
 
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           <Input
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="Optional title..."
-            className="h-8 text-xs border-border/80 bg-muted/40 dark:border-transparent dark:bg-muted/45"
+            placeholder="Заголовок (необязательно)"
+            className="h-9 text-sm sm:text-xs"
           />
           <Input
             value={tagsRaw}
             onChange={(e) => setTagsRaw(e.target.value)}
-            placeholder="Tags (comma separated: work, ios, docs)"
-            className="h-8 text-xs border-border/80 bg-muted/40 dark:border-transparent dark:bg-muted/45"
+            placeholder="Теги: work, ios, docs"
+            className="h-9 text-sm sm:text-xs"
           />
+          <div className="flex items-center gap-1.5 rounded-lg border border-input bg-white dark:border-border/70 dark:bg-muted/40 px-2.5 h-9">
+            <Clock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <select
+              value={expiresIn}
+              onChange={(e) => setExpiresIn(e.target.value)}
+              className="w-full bg-transparent text-xs outline-none text-foreground"
+              aria-label="Автоудаление"
+            >
+              {EXPIRATION_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value} className="bg-card text-foreground">
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
       </div>
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/80 dark:border-border/40 pt-3">
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="secondary" size="sm" onClick={open} disabled={submitting}>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={submitting}
+          >
             <FileUp className="h-3.5 w-3.5" />
-            Upload File
+            Файл / Фото
           </Button>
           <Button type="button" variant="ghost" size="sm" onClick={handlePasteClipboard} disabled={submitting}>
             <ClipboardPaste className="h-3.5 w-3.5" />
-            Paste
+            Вставить
           </Button>
-          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+          <span className="hidden sm:inline-flex items-center gap-1 text-xs text-muted-foreground">
             {detectedUrl ? (
               <>
-                <Link2 className="h-3 w-3 text-primary" /> Link detected (OpenGraph)
+                <Link2 className="h-3 w-3 text-primary" /> Ссылка (OpenGraph)
               </>
             ) : (
               <>
-                <Type className="h-3 w-3" /> Drag & drop supported
+                <Type className="h-3 w-3" /> Или перетащите файл
               </>
             )}
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 ml-auto">
           {uploadProgress && (
             <span className="flex items-center gap-1.5 text-xs text-primary">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -248,7 +296,7 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
           )}
           <Button type="submit" size="sm" disabled={submitting || !text.trim()}>
             {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-            Drop
+            Отправить
           </Button>
         </div>
       </div>

@@ -139,3 +139,36 @@ async def test_full_dropvault_flows():
 
         r = await client.post(f"/api/favorites/{g_item_id}", headers=bob_headers)
         assert r.status_code == 201
+
+        # 8. Auto-delete (expires_in_minutes) & Bulk delete
+        r = await client.post("/api/items", headers=alice_headers, json={
+            "type": "text",
+            "content": "Expiring secret",
+            "expires_in_minutes": 15,
+        })
+        assert r.status_code == 201
+        exp_id = r.json()["id"]
+        assert r.json()["expires_at"] is not None
+
+        # Force expiration in DB and verify purge_expired_items removes it on list
+        from datetime import datetime, timedelta, timezone
+        from sqlalchemy import update
+        from app.core.database import AsyncSessionLocal
+        from app.models.models import Item
+        import uuid as _uuid
+
+        async with AsyncSessionLocal() as s:
+            await s.execute(
+                update(Item).where(Item.id == _uuid.UUID(exp_id)).values(expires_at=datetime.now(timezone.utc) - timedelta(minutes=1))
+            )
+            await s.commit()
+
+        r = await client.get("/api/items?scope=personal", headers=alice_headers)
+        assert r.status_code == 200
+        ids = [it["id"] for it in r.json()]
+        assert exp_id not in ids
+
+        # Bulk delete remaining Alice items
+        r = await client.post("/api/items/bulk-delete", headers=alice_headers, json={"item_ids": [item_id, file_item_id]})
+        assert r.status_code == 200
+        assert r.json()["deleted"] == 2

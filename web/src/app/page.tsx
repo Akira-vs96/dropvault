@@ -4,10 +4,12 @@ import * as React from "react";
 import { Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Search, Star } from "lucide-react";
+import { CheckSquare, Loader2, Search, Star, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 import { AppShell } from "@/components/app-shell";
 import { ItemCard } from "@/components/item-card";
 import { QuickDropBox } from "@/components/quick-drop-box";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, getStoredTokens } from "@/lib/api";
 import type { ItemType } from "@/lib/types";
@@ -21,6 +23,8 @@ function DashboardInner() {
   const [query, setQuery] = React.useState("");
   const [typeFilter, setTypeFilter] = React.useState<ItemType | "all">("all");
   const [tagFilter, setTagFilter] = React.useState<string>("");
+  const [selectionMode, setSelectionMode] = React.useState(false);
+  const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
   const searchRef = React.useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
@@ -116,37 +120,72 @@ function DashboardInner() {
 
         {tab === "vault" && <QuickDropBox onDropped={refreshAll} />}
 
-        {/* Filters */}
+        {/* Filters & Bulk Delete */}
         {tab === "vault" && (
-          <div className="flex flex-wrap items-center gap-2">
-            {(["all", "text", "link", "file"] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setTypeFilter(t)}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-                  typeFilter === t
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-secondary text-secondary-foreground hover:bg-accent"
-                }`}
-              >
-                {t === "all" ? "All" : t.toUpperCase()}
-              </button>
-            ))}
-            {allTags.map((tg) => (
-              <button
-                key={tg}
-                type="button"
-                onClick={() => setTagFilter(tagFilter === tg ? "" : tg)}
-                className={`rounded-full px-2.5 py-1 text-xs transition-colors ${
-                  tagFilter === tg
-                    ? "bg-primary/20 text-primary border border-primary"
-                    : "border border-border text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                #{tg}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {(["all", "text", "link", "file"] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setTypeFilter(t)}
+                  className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                    typeFilter === t
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-secondary text-secondary-foreground hover:bg-accent"
+                  }`}
+                >
+                  {t === "all" ? "Все" : t.toUpperCase()}
+                </button>
+              ))}
+              {allTags.map((tg) => (
+                <button
+                  key={tg}
+                  type="button"
+                  onClick={() => setTagFilter(tagFilter === tg ? "" : tg)}
+                  className={`rounded-full px-2.5 py-1 text-xs transition-colors ${
+                    tagFilter === tg
+                      ? "bg-primary/20 text-primary border border-primary"
+                      : "border border-border text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  #{tg}
+                </button>
+              ))}
+            </div>
+
+            {items.length > 0 && (
+              <div className="flex items-center gap-2">
+                {selectionMode && selectedIds.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive"
+                    onClick={async () => {
+                      const res = await api.bulkDeleteItems(selectedIds);
+                      toast.success(`Удалено записей: ${res.deleted}`);
+                      setSelectedIds([]);
+                      setSelectionMode(false);
+                      refreshAll();
+                    }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Удалить ({selectedIds.length})
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={selectionMode ? "secondary" : "ghost"}
+                  onClick={() => {
+                    setSelectionMode(!selectionMode);
+                    setSelectedIds([]);
+                  }}
+                >
+                  <CheckSquare className="h-3.5 w-3.5" />
+                  {selectionMode ? "Отмена" : "Выбрать"}
+                </Button>
+              </div>
+            )}
           </div>
         )}
 
@@ -166,7 +205,16 @@ function DashboardInner() {
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {items.map((item) => (
-              <ItemCard key={item.id} item={item} onChanged={refreshAll} />
+              <ItemCard
+                key={item.id}
+                item={item}
+                selectionMode={selectionMode}
+                selected={selectedIds.includes(item.id)}
+                onToggleSelect={(id) =>
+                  setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+                }
+                onChanged={refreshAll}
+              />
             ))}
           </div>
         )}

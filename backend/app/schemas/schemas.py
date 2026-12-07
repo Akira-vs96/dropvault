@@ -84,6 +84,7 @@ class ItemCreateRequest(BaseModel):
     file_size: int | None = None
     tags: list[str] = Field(default_factory=list, max_length=20)
     is_pinned: bool = False
+    expires_in_minutes: int | None = Field(default=None, ge=1, le=43200)
 
 
 class GuestItemCreateRequest(BaseModel):
@@ -96,6 +97,7 @@ class GuestItemCreateRequest(BaseModel):
     file_mime: str | None = None
     file_size: int | None = None
     tags: list[str] = Field(default_factory=list, max_length=10)
+    expires_in_minutes: int | None = Field(default=None, ge=1, le=43200)
 
 
 class ItemUpdateRequest(BaseModel):
@@ -103,6 +105,12 @@ class ItemUpdateRequest(BaseModel):
     content: str | None = None
     tags: list[str] | None = Field(default=None, max_length=20)
     is_pinned: bool | None = None
+    expires_in_minutes: int | None = Field(default=None, ge=1, le=43200)
+    clear_expiration: bool = False
+
+
+class BulkDeleteRequest(BaseModel):
+    item_ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
 
 
 class ItemResponse(BaseModel):
@@ -128,6 +136,7 @@ class ItemResponse(BaseModel):
     tags: list[str]
     is_pinned: bool
     is_favorite: bool = False
+    expires_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 

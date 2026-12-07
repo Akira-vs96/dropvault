@@ -40,6 +40,7 @@ export interface Item {
   tags: string[];
   is_pinned: boolean;
   is_favorite: boolean;
+  expires_at?: string | null;
   created_at: string;
   updated_at: string;
 }

@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 import uuid
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
@@ -5,9 +6,17 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal, get_db
-from app.core.deps import ensure_can_access_item, get_current_user, require_group_member, serialize_items
+from app.core.deps import (
+    ensure_can_access_item,
+    get_current_user,
+    purge_expired_items,
+    remove_item_with_storage,
+    require_group_member,
+    serialize_items,
+)
 from app.models.models import GroupMember, Item, User
 from app.schemas.schemas import (
+    BulkDeleteRequest,
     DownloadUrlResponse,
     ItemCreateRequest,
     ItemResponse,
@@ -20,7 +29,6 @@ from app.services.storage import (
     build_file_key,
     create_presigned_download_url,
     create_presigned_upload_url,
-    delete_object,
 )
 
 router = APIRouter(prefix="/api", tags=["items"])
@@ -84,6 +92,7 @@ async def list_items(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    await purge_expired_items(db)
     stmt = select(Item)
 
     if scope == "personal":
@@ -145,6 +154,11 @@ async def create_item(
         raise HTTPException(status_code=400, detail="file_key is required for file items")
 
     clean_tags = list(dict.fromkeys(t.strip().lstrip("#") for t in payload.tags if t.strip()))[:20]
+    expires_at = (
+        datetime.now(timezone.utc) + timedelta(minutes=payload.expires_in_minutes)
+        if payload.expires_in_minutes
+        else None
+    )
 
     item = Item(
         owner_id=current_user.id,
@@ -158,6 +172,7 @@ async def create_item(
         file_size=payload.file_size,
         tags=clean_tags,
         is_pinned=payload.is_pinned,
+        expires_at=expires_at,
     )
     db.add(item)
 
@@ -197,11 +212,37 @@ async def update_item(
         item.tags = list(dict.fromkeys(t.strip().lstrip("#") for t in payload.tags if t.strip()))[:20]
     if payload.is_pinned is not None:
         item.is_pinned = payload.is_pinned
+    if payload.clear_expiration:
+        item.expires_at = None
+    elif payload.expires_in_minutes is not None:
+        item.expires_at = datetime.now(timezone.utc) + timedelta(minutes=payload.expires_in_minutes)
 
     await db.commit()
     await db.refresh(item)
     serialized = await serialize_items(db, [item], current_user.id)
     return serialized[0]
+
+
+@router.post("/items/bulk-delete")
+async def bulk_delete_items(
+    payload: BulkDeleteRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    res = await db.execute(select(Item).where(Item.id.in_(payload.item_ids)))
+    items = list(res.scalars().all())
+    deleted = 0
+    for item in items:
+        try:
+            role = await ensure_can_access_item(db, item, current_user)
+            if role == "viewer":
+                continue
+            await remove_item_with_storage(db, item)
+            deleted += 1
+        except HTTPException:
+            continue
+    await db.commit()
+    return {"deleted": deleted}
 
 
 @router.delete("/items/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -218,14 +259,7 @@ async def delete_item(
     if role == "viewer":
         raise HTTPException(status_code=403, detail="Viewers cannot delete items")
 
-    if item.file_key:
-        delete_object(item.file_key)
-        if item.file_size and item.owner_id:
-            owner = await db.get(User, item.owner_id)
-            if owner:
-                owner.storage_used_bytes = max(0, owner.storage_used_bytes - item.file_size)
-
-    await db.delete(item)
+    await remove_item_with_storage(db, item)
     await db.commit()
 
 

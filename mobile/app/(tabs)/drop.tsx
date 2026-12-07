@@ -9,7 +9,16 @@ import { mobileApi } from "@/lib/api";
 export default function DropScreen() {
   const [text, setText] = useState("");
   const [title, setTitle] = useState("");
+  const [expiresIn, setExpiresIn] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const expOptions: Array<{ label: string; mins: number | null }> = [
+    { label: "Forever", mins: null },
+    { label: "15m", mins: 15 },
+    { label: "1h", mins: 60 },
+    { label: "24h", mins: 1440 },
+    { label: "7d", mins: 10080 },
+  ];
 
   async function pasteClipboard() {
     const val = await Clipboard.getStringAsync();
@@ -27,6 +36,7 @@ export default function DropScreen() {
         type: isUrl ? "link" : "text",
         title: title.trim() || null,
         content: trimmed,
+        expires_in_minutes: expiresIn,
       });
       setText("");
       setTitle("");
@@ -59,6 +69,7 @@ export default function DropScreen() {
         file_name: name,
         file_mime: mime,
         file_size: size,
+        expires_in_minutes: expiresIn,
       });
       setTitle("");
       Alert.alert("Uploaded!", `${name} synced to DropVault`);
@@ -106,6 +117,20 @@ export default function DropScreen() {
           textAlignVertical="top"
           className="bg-[#09090B] border border-[#27272A] rounded-xl p-3 text-white text-sm min-h-[120px] mb-3"
         />
+
+        <View className="flex-row gap-1.5 mb-3">
+          {expOptions.map((opt) => (
+            <Pressable
+              key={opt.label}
+              onPress={() => setExpiresIn(opt.mins)}
+              className={`flex-1 rounded-lg py-1.5 items-center border ${
+                expiresIn === opt.mins ? "border-[#6366F1] bg-[#6366F1]/20" : "border-[#27272A] bg-[#09090B]"
+              }`}
+            >
+              <Text className="text-[11px] text-[#FAFAFA] font-medium">{opt.label}</Text>
+            </Pressable>
+          ))}
+        </View>
 
         <View className="flex-row gap-2">
           <Pressable

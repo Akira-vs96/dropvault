@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Eye, FolderLock, Loader2, Settings2, Share2, UploadCloud } from "lucide-react";
+import { CheckSquare, Copy, Eye, FolderLock, Loader2, Settings2, Share2, Trash2, UploadCloud } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/app-shell";
 import { GroupSettingsModal } from "@/components/group-settings-modal";
@@ -21,6 +21,8 @@ export function GroupClientPage() {
   const router = useRouter();
   const qc = useQueryClient();
   const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const [selectionMode, setSelectionMode] = React.useState(false);
+  const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
 
   React.useEffect(() => {
     if (!getStoredTokens().access) router.replace("/login");
@@ -109,6 +111,37 @@ export function GroupClientPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {canEdit && items.length > 0 && (
+              <>
+                {selectionMode && selectedIds.length > 0 && (
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    onClick={async () => {
+                      const res = await api.bulkDeleteItems(selectedIds);
+                      toast.success(`Удалено записей: ${res.deleted}`);
+                      setSelectedIds([]);
+                      setSelectionMode(false);
+                      refreshAll();
+                    }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Удалить ({selectedIds.length})
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant={selectionMode ? "secondary" : "ghost"}
+                  size="sm"
+                  onClick={() => {
+                    setSelectionMode(!selectionMode);
+                    setSelectedIds([]);
+                  }}
+                >
+                  <CheckSquare className="h-3.5 w-3.5" /> {selectionMode ? "Отмена" : "Выбрать"}
+                </Button>
+              </>
+            )}
             {group.visibility !== "private" && (
               <Button type="button" variant="secondary" size="sm" onClick={copyGuestLink}>
                 <Copy className="h-3.5 w-3.5" /> Copy Guest Link
@@ -139,7 +172,17 @@ export function GroupClientPage() {
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {items.map((item) => (
-              <ItemCard key={item.id} item={item} canEdit={canEdit} onChanged={refreshAll} />
+              <ItemCard
+                key={item.id}
+                item={item}
+                canEdit={canEdit}
+                selectionMode={selectionMode}
+                selected={selectedIds.includes(item.id)}
+                onToggleSelect={(id) =>
+                  setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+                }
+                onChanged={refreshAll}
+              />
             ))}
           </div>
         )}
