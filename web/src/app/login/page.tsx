@@ -7,6 +7,7 @@ import { Inbox, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { InstallPwaButton } from "@/components/install-pwa-button";
 import { api, setStoredTokens } from "@/lib/api";
 
 export default function LoginPage() {
@@ -78,6 +79,7 @@ export default function LoginPage() {
             Create an account
           </Link>
         </p>
+        <InstallPwaButton compact />
       </div>
     </div>
   );

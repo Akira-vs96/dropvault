@@ -23,6 +23,7 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { InstallPwaButton } from "@/components/install-pwa-button";
 import { api, clearStoredTokens } from "@/lib/api";
 import type { Group, GroupVisibility, User } from "@/lib/types";
 import { formatBytes } from "@/lib/utils";
@@ -167,6 +168,7 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
       </div>
 
       <div className="space-y-3 border-t border-border/50 pt-4">
+        <InstallPwaButton compact />
         <div className="rounded-xl border border-border/50 bg-muted/30 p-3">
           <div className="mb-1.5 flex items-center justify-between text-xs">
             <span className="flex items-center gap-1.5 font-medium">

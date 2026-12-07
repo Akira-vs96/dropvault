@@ -1,0 +1,23 @@
+{
+  "cli": {
+    "version": ">= 13.0.0"
+  },
+  "build": {
+    "preview": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://dropvault-api-fjhd.onrender.com",
+        "EXPO_PUBLIC_WEB_URL": "https://dropvault-web-pkg3.onrender.com"
+      }
+    },
+    "production": {
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://dropvault-api-fjhd.onrender.com",
+        "EXPO_PUBLIC_WEB_URL": "https://dropvault-web-pkg3.onrender.com"
+      }
+    }
+  }
+}
