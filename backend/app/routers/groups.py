@@ -31,6 +31,7 @@ async def _serialize_group(db: AsyncSession, group: Group, my_role: str | None) 
         description=group.description,
         owner_id=group.owner_id,
         visibility=group.visibility,
+        allow_save=group.allow_save,
         invite_token=group.invite_token,
         default_invite_role=group.default_invite_role,
         public_token=group.public_token,
@@ -71,6 +72,7 @@ async def create_group(
         description=payload.description.strip() if payload.description else None,
         owner_id=current_user.id,
         visibility=payload.visibility,
+        allow_save=payload.allow_save,
         invite_token=generate_token(12),
         default_invite_role=payload.default_invite_role,
         public_token=generate_token(12),
@@ -108,6 +110,8 @@ async def update_group(
         group.description = payload.description.strip() or None
     if payload.visibility is not None:
         group.visibility = payload.visibility
+    if payload.allow_save is not None:
+        group.allow_save = payload.allow_save
     if payload.default_invite_role is not None:
         group.default_invite_role = payload.default_invite_role
 

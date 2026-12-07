@@ -41,6 +41,7 @@ export interface Item {
   is_pinned: boolean;
   is_favorite: boolean;
   view_once?: boolean;
+  can_save?: boolean;
   expires_at?: string | null;
   created_at: string;
   updated_at: string;
@@ -63,6 +64,7 @@ export interface Group {
   description: string | null;
   owner_id: string;
   visibility: GroupVisibility;
+  allow_save: boolean;
   invite_token: string;
   default_invite_role: "editor" | "viewer";
   public_token: string;
@@ -90,4 +92,12 @@ export interface PublicGroup {
   visibility: GroupVisibility;
   public_token: string;
   items: Item[];
+}
+
+export interface Collection {
+  id: string;
+  name: string;
+  color: string;
+  item_count: number;
+  created_at: string;
 }

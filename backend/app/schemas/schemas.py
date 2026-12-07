@@ -139,6 +139,7 @@ class ItemResponse(BaseModel):
     is_pinned: bool
     is_favorite: bool = False
     view_once: bool = False
+    can_save: bool = True
     expires_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
@@ -165,6 +166,7 @@ class GroupCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     description: str | None = Field(default=None, max_length=300)
     visibility: GroupVisibility = "private"
+    allow_save: bool = True
     default_invite_role: InviteRole = "editor"
 
 
@@ -172,6 +174,7 @@ class GroupUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=80)
     description: str | None = Field(default=None, max_length=300)
     visibility: GroupVisibility | None = None
+    allow_save: bool | None = None
     default_invite_role: InviteRole | None = None
 
 
@@ -200,6 +203,7 @@ class GroupResponse(BaseModel):
     description: str | None
     owner_id: uuid.UUID
     visibility: str
+    allow_save: bool
     invite_token: str
     default_invite_role: str
     public_token: str
@@ -217,3 +221,22 @@ class PublicGroupResponse(BaseModel):
     visibility: str
     public_token: str
     items: list[ItemResponse]
+
+
+# ---------- Collections (Named Favorites / Folders) ----------
+class CollectionCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    color: str = Field(default="#6366F1", max_length=16)
+
+
+class CollectionUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=60)
+    color: str | None = Field(default=None, max_length=16)
+
+
+class CollectionResponse(BaseModel):
+    id: uuid.UUID
+    name: str
+    color: str
+    item_count: int = 0
+    created_at: datetime

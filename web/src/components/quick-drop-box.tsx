@@ -447,17 +447,18 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
         </div>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/80 dark:border-border/40 pt-3">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="mt-3 flex flex-col gap-2 border-t border-border/80 dark:border-border/40 pt-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="grid grid-cols-3 gap-1.5 sm:flex sm:flex-wrap sm:items-center">
           <Button
             type="button"
             variant="secondary"
             size="sm"
             onClick={() => docInputRef.current?.click()}
             disabled={submitting || recording}
+            className="w-full sm:w-auto justify-center"
           >
-            <FileUp className="h-3.5 w-3.5" />
-            Документ / Файл
+            <FileUp className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Файл</span>
           </Button>
           <Button
             type="button"
@@ -465,9 +466,10 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
             size="sm"
             onClick={() => mediaInputRef.current?.click()}
             disabled={submitting || recording}
+            className="w-full sm:w-auto justify-center"
           >
-            <ImageIcon className="h-3.5 w-3.5" />
-            Фото / Видео
+            <ImageIcon className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Фото</span>
           </Button>
           <Button
             type="button"
@@ -475,41 +477,44 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
             size="sm"
             onClick={toggleVoiceRecord}
             disabled={submitting}
+            className="w-full sm:w-auto justify-center"
           >
             {recording ? (
               <>
-                <Square className="h-3 w-3 fill-current" />
-                Стоп {formatTimer(recordSecs)}
+                <Square className="h-3 w-3 fill-current shrink-0" />
+                <span>{formatTimer(recordSecs)}</span>
               </>
             ) : (
               <>
-                <Mic className="h-3.5 w-3.5" />
-                ГС
+                <Mic className="h-3.5 w-3.5 shrink-0" />
+                <span>ГС</span>
               </>
             )}
           </Button>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 sm:justify-end">
           <Button type="button" variant="ghost" size="sm" onClick={handlePasteClipboard} disabled={submitting}>
             <ClipboardPaste className="h-3.5 w-3.5" />
             Вставить
           </Button>
-          {detectedUrl && (
-            <span className="hidden sm:inline-flex items-center gap-1 text-xs text-primary">
-              <Link2 className="h-3 w-3" /> Ссылка
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2 ml-auto">
-          {uploadProgress && (
-            <span className="flex items-center gap-1.5 text-xs text-primary">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              {uploadProgress}
-            </span>
-          )}
-          <Button type="submit" size="sm" disabled={submitting || recording || (!text.trim() && pendingFiles.length === 0)}>
-            {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-            Отправить
-          </Button>
+          <div className="flex items-center gap-2">
+            {uploadProgress && (
+              <span className="flex items-center gap-1.5 text-xs text-primary">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {uploadProgress}
+              </span>
+            )}
+            {detectedUrl && !uploadProgress && (
+              <span className="hidden sm:inline-flex items-center gap-1 text-xs text-primary">
+                <Link2 className="h-3 w-3" /> Ссылка
+              </span>
+            )}
+            <Button type="submit" size="sm" disabled={submitting || recording || (!text.trim() && pendingFiles.length === 0)}>
+              {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+              Отправить
+            </Button>
+          </div>
         </div>
       </div>
     </form>

@@ -18,7 +18,8 @@ function DashboardInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const qc = useQueryClient();
-  const tab = searchParams.get("tab") === "favorites" ? "favorites" : "vault";
+  const collectionId = searchParams.get("collection");
+  const tab = collectionId ? "collection" : searchParams.get("tab") === "favorites" ? "favorites" : "vault";
 
   const [query, setQuery] = React.useState("");
   const [typeFilter, setTypeFilter] = React.useState<ItemType | "all">("all");
@@ -47,11 +48,13 @@ function DashboardInner() {
 
   const userQ = useQuery({ queryKey: ["me"], queryFn: api.me });
   const groupsQ = useQuery({ queryKey: ["groups"], queryFn: api.listGroups, enabled: !!userQ.data });
+  const collectionsQ = useQuery({ queryKey: ["collections"], queryFn: api.listCollections, enabled: !!userQ.data });
 
   const itemsQ = useQuery({
-    queryKey: ["items", tab, query, typeFilter, tagFilter],
+    queryKey: ["items", tab, collectionId, query, typeFilter, tagFilter],
     enabled: !!userQ.data,
     queryFn: () => {
+      if (tab === "collection" && collectionId) return api.listCollectionItems(collectionId);
       if (tab === "favorites") return api.listFavorites();
       return api.listItems({
         scope: "personal",
@@ -76,13 +79,24 @@ function DashboardInner() {
     );
   }
 
-  const items = itemsQ.data ?? [];
+  const activeCollection = (collectionsQ.data ?? []).find((c) => c.id === collectionId);
+  let items = itemsQ.data ?? [];
+  if ((tab === "collection" || tab === "favorites") && query.trim()) {
+    const ql = query.trim().toLowerCase();
+    items = items.filter(
+      (it) =>
+        it.title?.toLowerCase().includes(ql) ||
+        it.content?.toLowerCase().includes(ql) ||
+        it.file_name?.toLowerCase().includes(ql)
+    );
+  }
   const allTags = Array.from(new Set(items.flatMap((it) => it.tags || [])));
 
   function refreshAll() {
     qc.invalidateQueries({ queryKey: ["items"] });
     qc.invalidateQueries({ queryKey: ["me"] });
     qc.invalidateQueries({ queryKey: ["groups"] });
+    qc.invalidateQueries({ queryKey: ["collections"] });
   }
 
   return (
@@ -90,31 +104,56 @@ function DashboardInner() {
       <div className="space-y-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
-              {tab === "favorites" ? (
+            <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2.5">
+              {tab === "collection" && activeCollection ? (
                 <>
-                  <Star className="h-5 w-5 text-amber-400 fill-amber-400" /> Favorites
+                  <span className="h-3.5 w-3.5 rounded-full shrink-0" style={{ backgroundColor: activeCollection.color }} />
+                  {activeCollection.name}
+                </>
+              ) : tab === "favorites" ? (
+                <>
+                  <Star className="h-5 w-5 text-amber-400 fill-amber-400" /> Избранное
                 </>
               ) : (
-                "Personal Vault"
+                "Личный Vault"
               )}
             </h1>
             <p className="text-xs text-muted-foreground">
-              {tab === "favorites"
-                ? "Starred notes, links, and files from your Personal Vault and Shared Groups."
-                : "Instant drop & sync across Computer, iPhone, and Android."}
+              {tab === "collection"
+                ? "Персональная подборка файлов, ссылок и заметок из Vault и общих групп."
+                : tab === "favorites"
+                  ? "Отмеченные звёздочкой записи из личного пространства и групп."
+                  : "Мгновенный обмен заметками, ссылками, ГС и файлами между устройствами."}
             </p>
           </div>
 
-          <div className="relative w-full sm:w-72">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input
-              ref={searchRef}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search... (⌘K)"
-              className="pl-9"
-            />
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <div className="relative flex-1 sm:w-72">
+              <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+              <Input
+                ref={searchRef}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Поиск... (⌘K)"
+                className="pl-9"
+              />
+            </div>
+            {tab === "collection" && activeCollection && (
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                title="Удалить подборку"
+                onClick={async () => {
+                  await api.deleteCollection(activeCollection.id);
+                  toast.success("Подборка удалена");
+                  qc.invalidateQueries({ queryKey: ["collections"] });
+                  router.push("/");
+                }}
+              >
+                <Trash2 className="h-4 w-4 text-destructive" />
+              </Button>
+            )}
           </div>
         </div>
 
@@ -195,11 +234,13 @@ function DashboardInner() {
           </div>
         ) : items.length === 0 ? (
           <div className="surface-card p-12 text-center">
-            <p className="text-sm font-medium">Nothing here yet</p>
+            <p className="text-sm font-medium">Пока пусто</p>
             <p className="mt-1 text-xs text-muted-foreground">
-              {tab === "favorites"
-                ? "Click the star icon on any item to save it to Favorites."
-                : "Paste text, drop a link, or drag a file above to sync it everywhere."}
+              {tab === "collection"
+                ? "Нажмите иконку папки на любой записи в Vault или группе (если разрешено), чтобы добавить сюда."
+                : tab === "favorites"
+                  ? "Нажмите звёздочку на любой записи, чтобы добавить её в Избранное."
+                  : "Отправьте текст, ссылку, голосовое или файл выше."}
             </p>
           </div>
         ) : (
@@ -208,6 +249,8 @@ function DashboardInner() {
               <ItemCard
                 key={item.id}
                 item={item}
+                canEdit={tab === "vault"}
+                activeCollectionId={tab === "collection" ? collectionId : null}
                 selectionMode={selectionMode}
                 selected={selectedIds.includes(item.id)}
                 onToggleSelect={(id) =>

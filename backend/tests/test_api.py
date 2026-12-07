@@ -198,3 +198,20 @@ async def test_full_dropvault_flows():
         # Second reveal returns 404
         r = await client.post(f"/api/items/{vo_id}/reveal", headers=alice_headers)
         assert r.status_code == 404
+
+        # 10. Named Collections & group allow_save permission
+        r = await client.post("/api/collections", headers=bob_headers, json={"name": "Экзамены", "color": "#10B981"})
+        assert r.status_code == 201
+        coll_id = r.json()["id"]
+
+        # Group has allow_save=True -> Bob can save group item to collection
+        r = await client.post(f"/api/collections/{coll_id}/items/{g_item_id}", headers=bob_headers)
+        assert r.status_code == 201
+        r = await client.get(f"/api/collections/{coll_id}/items", headers=bob_headers)
+        assert r.status_code == 200 and len(r.json()) == 1
+
+        # Alice disables allow_save -> Bob gets 403 when trying to save
+        r = await client.patch(f"/api/groups/{grp_id}", headers=alice_headers, json={"allow_save": False})
+        assert r.status_code == 200
+        r = await client.post(f"/api/collections/{coll_id}/items/{g_item_id}", headers=bob_headers)
+        assert r.status_code == 403

@@ -63,6 +63,7 @@ class Group(Base):
         Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     visibility: Mapped[str] = mapped_column(Text, nullable=False, default="private", server_default="private")
+    allow_save: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     invite_token: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
     default_invite_role: Mapped[str] = mapped_column(Text, nullable=False, default="editor", server_default="editor")
     public_token: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
@@ -187,4 +188,44 @@ class Favorite(Base):
     __table_args__ = (
         Index("ix_favorites_user_created", user_id, created_at.desc()),
         Index("ix_favorites_item_id", item_id),
+    )
+
+
+class Collection(Base):
+    __tablename__ = "collections"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    color: Mapped[str] = mapped_column(Text, nullable=False, default="#6366F1", server_default="#6366F1")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now()
+    )
+
+    items: Mapped[list["CollectionItem"]] = relationship(back_populates="collection", cascade="all, delete-orphan")
+
+    __table_args__ = (Index("ix_collections_owner_id", owner_id),)
+
+
+class CollectionItem(Base):
+    __tablename__ = "collection_items"
+
+    collection_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("collections.id", ondelete="CASCADE"), primary_key=True
+    )
+    item_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("items.id", ondelete="CASCADE"), primary_key=True
+    )
+    added_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now()
+    )
+
+    collection: Mapped["Collection"] = relationship(back_populates="items")
+    item: Mapped["Item"] = relationship()
+
+    __table_args__ = (
+        Index("ix_collection_items_coll_added", collection_id, added_at.desc()),
+        Index("ix_collection_items_item_id", item_id),
     )

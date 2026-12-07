@@ -91,10 +91,12 @@ async def serialize_items(
 
     group_ids = {it.group_id for it in items if it.group_id is not None}
     groups_map: dict[uuid.UUID, str] = {}
+    groups_allow_save: dict[uuid.UUID, bool] = {}
     if group_ids:
-        g_res = await db.execute(select(Group.id, Group.name).where(Group.id.in_(group_ids)))
-        for gid, gname in g_res.all():
+        g_res = await db.execute(select(Group.id, Group.name, Group.allow_save).where(Group.id.in_(group_ids)))
+        for gid, gname, allow_save in g_res.all():
             groups_map[gid] = gname
+            groups_allow_save[gid] = allow_save
 
     out: list[ItemResponse] = []
     for it in items:
@@ -104,6 +106,9 @@ async def serialize_items(
             else (it.guest_author_name or "Guest")
         )
         is_view_once = bool(it.view_once)
+        can_save = (not is_view_once) and (
+            it.group_id is None or groups_allow_save.get(it.group_id, True)
+        )
         out.append(
             ItemResponse(
                 id=it.id,
@@ -127,6 +132,7 @@ async def serialize_items(
                 is_pinned=it.is_pinned,
                 is_favorite=it.id in fav_ids,
                 view_once=is_view_once,
+                can_save=can_save,
                 expires_at=it.expires_at,
                 created_at=it.created_at,
                 updated_at=it.updated_at,

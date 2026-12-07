@@ -11,10 +11,13 @@ import {
   FileAudio,
   FileText,
   Flame,
+  FolderMinus,
+  FolderPlus,
   Globe,
   Loader2,
   Pencil,
   Pin,
+  Plus,
   Star,
   Trash2,
   User as UserIcon,
@@ -24,6 +27,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { Item, ItemRevealResponse } from "@/lib/types";
 import { formatBytes, formatRelativeTime } from "@/lib/utils";
@@ -33,6 +37,7 @@ interface ItemCardProps {
   publicToken?: string | null;
   canEdit?: boolean;
   showFavorite?: boolean;
+  activeCollectionId?: string | null;
   selectionMode?: boolean;
   selected?: boolean;
   onToggleSelect?: (id: string) => void;
@@ -64,11 +69,13 @@ export function ItemCard({
   publicToken = null,
   canEdit = true,
   showFavorite = true,
+  activeCollectionId = null,
   selectionMode = false,
   selected = false,
   onToggleSelect,
   onChanged,
 }: ItemCardProps) {
+  const qc = useQueryClient();
   const [copied, setCopied] = React.useState(false);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
   const [editing, setEditing] = React.useState(false);
@@ -77,6 +84,15 @@ export function ItemCard({
   const [editTags, setEditTags] = React.useState((item.tags || []).join(", "));
   const [editExpiry, setEditExpiry] = React.useState<string>("keep");
   const [saving, setSaving] = React.useState(false);
+
+  // Save-to-Collection modal
+  const [collPickerOpen, setCollPickerOpen] = React.useState(false);
+  const [quickCollName, setQuickCollName] = React.useState("");
+  const collectionsQ = useQuery({
+    queryKey: ["collections"],
+    queryFn: api.listCollections,
+    enabled: collPickerOpen && !publicToken,
+  });
 
   // Inline viewer / view-once reveal modal
   const [previewData, setPreviewData] = React.useState<ItemRevealResponse | null>(null);
@@ -424,6 +440,33 @@ export function ItemCard({
                 <Star className={`h-3.5 w-3.5 ${item.is_favorite ? "fill-amber-400 text-amber-400" : ""}`} />
               </Button>
             )}
+            {!publicToken && !item.view_once && item.can_save !== false && !activeCollectionId && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() => setCollPickerOpen(true)}
+                title="Добавить в подборку"
+              >
+                <FolderPlus className="h-3.5 w-3.5" />
+              </Button>
+            )}
+            {!publicToken && activeCollectionId && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={async () => {
+                  await api.removeItemFromCollection(activeCollectionId, item.id);
+                  toast.success("Убрано из подборки");
+                  qc.invalidateQueries({ queryKey: ["collections"] });
+                  onChanged();
+                }}
+                title="Убрать из подборки"
+              >
+                <FolderMinus className="h-3.5 w-3.5 text-muted-foreground" />
+              </Button>
+            )}
             {canEdit && (
               <>
                 {!item.view_once && (
@@ -452,6 +495,75 @@ export function ItemCard({
           </div>
         </div>
       </div>
+
+      {/* Save to Collection Modal */}
+      {collPickerOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="surface-card w-full max-w-sm p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold">Добавить в подборку</h3>
+              <Button type="button" variant="ghost" size="icon" onClick={() => setCollPickerOpen(false)}>
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+            <div className="space-y-1.5 max-h-56 overflow-y-auto">
+              {(collectionsQ.data ?? []).map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await api.addItemToCollection(c.id, item.id);
+                      toast.success(`Сохранено в «${c.name}»`);
+                      qc.invalidateQueries({ queryKey: ["collections"] });
+                      setCollPickerOpen(false);
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : "Нельзя сохранить");
+                    }
+                  }}
+                  className="flex w-full items-center justify-between rounded-xl border border-border px-3 py-2.5 text-left text-xs hover:bg-accent"
+                >
+                  <span className="flex items-center gap-2 font-medium">
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: c.color }} />
+                    {c.name}
+                  </span>
+                  <span className="text-muted-foreground">{c.item_count}</span>
+                </button>
+              ))}
+              {collectionsQ.data?.length === 0 && (
+                <p className="text-xs text-muted-foreground py-2 text-center">У вас пока нет подборок</p>
+              )}
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!quickCollName.trim()) return;
+                try {
+                  const created = await api.createCollection({ name: quickCollName.trim() });
+                  await api.addItemToCollection(created.id, item.id);
+                  toast.success(`Создана подборка «${created.name}» и запись сохранена`);
+                  setQuickCollName("");
+                  qc.invalidateQueries({ queryKey: ["collections"] });
+                  setCollPickerOpen(false);
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "Ошибка");
+                }
+              }}
+              className="flex gap-2 border-t border-border/60 pt-3"
+            >
+              <Input
+                value={quickCollName}
+                onChange={(e) => setQuickCollName(e.target.value)}
+                placeholder="Новая подборка..."
+                className="h-8 text-xs"
+              />
+              <Button type="submit" size="sm" disabled={!quickCollName.trim()}>
+                <Plus className="h-3.5 w-3.5" />
+              </Button>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Inline Preview / Burn-After-Reading Modal */}
       {previewData && (

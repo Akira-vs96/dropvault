@@ -110,7 +110,7 @@ export function GroupClientPage() {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
             {canEdit && items.length > 0 && (
               <>
                 {selectionMode && selectedIds.length > 0 && (
@@ -118,6 +118,7 @@ export function GroupClientPage() {
                     type="button"
                     variant="destructive"
                     size="sm"
+                    className="col-span-2 sm:col-span-1"
                     onClick={async () => {
                       const res = await api.bulkDeleteItems(selectedIds);
                       toast.success(`Удалено записей: ${res.deleted}`);
@@ -131,24 +132,47 @@ export function GroupClientPage() {
                 )}
                 <Button
                   type="button"
-                  variant={selectionMode ? "secondary" : "ghost"}
+                  variant={selectionMode ? "secondary" : "outline"}
                   size="sm"
+                  className="w-full sm:w-auto justify-center"
                   onClick={() => {
                     setSelectionMode(!selectionMode);
                     setSelectedIds([]);
                   }}
                 >
-                  <CheckSquare className="h-3.5 w-3.5" /> {selectionMode ? "Отмена" : "Выбрать"}
+                  <CheckSquare className="h-3.5 w-3.5 shrink-0" />
+                  <span>{selectionMode ? "Отмена" : "Выбрать"}</span>
                 </Button>
               </>
             )}
             {group.visibility !== "private" && (
-              <Button type="button" variant="secondary" size="sm" onClick={copyGuestLink}>
-                <Copy className="h-3.5 w-3.5" /> Copy Guest Link
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="w-full sm:w-auto justify-center"
+                onClick={copyGuestLink}
+              >
+                <Copy className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Ссылка</span>
               </Button>
             )}
-            <Button type="button" size="sm" onClick={() => setSettingsOpen(true)}>
-              <Settings2 className="h-3.5 w-3.5" /> Access & Members
+            <Button
+              type="button"
+              size="sm"
+              className={`w-full sm:w-auto justify-center ${
+                group.visibility === "private" && (!canEdit || items.length === 0)
+                  ? "col-span-2"
+                  : group.visibility !== "private" && (!canEdit || items.length === 0)
+                    ? ""
+                    : canEdit && items.length > 0 && group.visibility !== "private"
+                      ? "col-span-2 sm:col-span-1"
+                      : ""
+              }`}
+              onClick={() => setSettingsOpen(true)}
+            >
+              <Settings2 className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Доступ и участники</span>
             </Button>
           </div>
         </div>

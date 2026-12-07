@@ -1,4 +1,4 @@
-import type { Group, GroupMember, GroupVisibility, Item, ItemRevealResponse, PublicGroup, TokenResponse, User } from "./types";
+import type { Collection, Group, GroupMember, GroupVisibility, Item, ItemRevealResponse, PublicGroup, TokenResponse, User } from "./types";
 
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_URL ||
@@ -118,9 +118,9 @@ export const api = {
 
   listGroups: () => apiFetch<Group[]>("/api/groups"),
   getGroup: (id: string) => apiFetch<Group>(`/api/groups/${id}`),
-  createGroup: (body: { name: string; description?: string; visibility: GroupVisibility; default_invite_role: "editor" | "viewer" }) =>
+  createGroup: (body: { name: string; description?: string; visibility: GroupVisibility; allow_save?: boolean; default_invite_role: "editor" | "viewer" }) =>
     apiFetch<Group>("/api/groups", { method: "POST", body: JSON.stringify(body) }),
-  updateGroup: (id: string, body: Partial<{ name: string; description: string; visibility: GroupVisibility; default_invite_role: "editor" | "viewer" }>) =>
+  updateGroup: (id: string, body: Partial<{ name: string; description: string; visibility: GroupVisibility; allow_save: boolean; default_invite_role: "editor" | "viewer" }>) =>
     apiFetch<Group>(`/api/groups/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteGroup: (id: string) => apiFetch<void>(`/api/groups/${id}`, { method: "DELETE" }),
   listMembers: (id: string) => apiFetch<GroupMember[]>(`/api/groups/${id}/members`),
@@ -136,6 +136,19 @@ export const api = {
   regenerateInvite: (id: string) => apiFetch<Group>(`/api/groups/${id}/regenerate-invite`, { method: "POST" }),
   regeneratePublicLink: (id: string) => apiFetch<Group>(`/api/groups/${id}/regenerate-public-link`, { method: "POST" }),
   joinByInviteToken: (token: string) => apiFetch<Group>(`/api/groups/join/${token}`, { method: "POST" }),
+
+  // Named Collections
+  listCollections: () => apiFetch<Collection[]>("/api/collections"),
+  createCollection: (body: { name: string; color?: string }) =>
+    apiFetch<Collection>("/api/collections", { method: "POST", body: JSON.stringify(body) }),
+  updateCollection: (id: string, body: { name?: string; color?: string }) =>
+    apiFetch<Collection>(`/api/collections/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteCollection: (id: string) => apiFetch<void>(`/api/collections/${id}`, { method: "DELETE" }),
+  listCollectionItems: (id: string) => apiFetch<Item[]>(`/api/collections/${id}/items`),
+  addItemToCollection: (collectionId: string, itemId: string) =>
+    apiFetch<unknown>(`/api/collections/${collectionId}/items/${itemId}`, { method: "POST" }),
+  removeItemFromCollection: (collectionId: string, itemId: string) =>
+    apiFetch<void>(`/api/collections/${collectionId}/items/${itemId}`, { method: "DELETE" }),
 
   // Unauthenticated Guest endpoints
   getPublicGroup: (publicToken: string) =>

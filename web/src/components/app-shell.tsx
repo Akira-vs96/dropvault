@@ -2,10 +2,12 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTheme } from "next-themes";
 import {
   Eye,
+  FolderHeart,
   FolderLock,
   Globe,
   HardDrive,
@@ -35,6 +37,8 @@ interface AppShellProps {
   children: React.ReactNode;
 }
 
+const COLL_COLORS = ["#6366F1", "#10B981", "#F59E0B", "#EC4899", "#0EA5E9", "#8B5CF6"];
+
 export function VisibilityIcon({ visibility }: { visibility: GroupVisibility }) {
   if (visibility === "private") return <FolderLock className="h-3.5 w-3.5 text-muted-foreground" />;
   if (visibility === "public_view") return <Eye className="h-3.5 w-3.5 text-emerald-500" />;
@@ -43,14 +47,28 @@ export function VisibilityIcon({ visibility }: { visibility: GroupVisibility }) 
 
 export function AppShell({ user, groups, onRefreshGroups, children }: AppShellProps) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const activeTab = searchParams.get("tab");
+  const activeCollection = searchParams.get("collection");
   const router = useRouter();
+  const qc = useQueryClient();
   const { theme, setTheme } = useTheme();
   const [mobileOpen, setMobileOpen] = React.useState(false);
+
   const [createOpen, setCreateOpen] = React.useState(false);
   const [newName, setNewName] = React.useState("");
   const [newDesc, setNewDesc] = React.useState("");
   const [newVis, setNewVis] = React.useState<GroupVisibility>("private");
+  const [newAllowSave, setNewAllowSave] = React.useState(true);
   const [creating, setCreating] = React.useState(false);
+
+  const [collModalOpen, setCollModalOpen] = React.useState(false);
+  const [collName, setCollName] = React.useState("");
+  const [collColor, setCollColor] = React.useState(COLL_COLORS[0]);
+  const [creatingColl, setCreatingColl] = React.useState(false);
+
+  const collectionsQ = useQuery({ queryKey: ["collections"], queryFn: api.listCollections });
+  const collections = collectionsQ.data ?? [];
 
   const usedPct = Math.min(100, Math.round((user.storage_used_bytes / Math.max(1, user.storage_quota_bytes)) * 100));
 
@@ -63,9 +81,10 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
         name: newName.trim(),
         description: newDesc.trim() || undefined,
         visibility: newVis,
+        allow_save: newAllowSave,
         default_invite_role: "editor",
       });
-      toast.success(`Group "${created.name}" created`);
+      toast.success(`Группа «${created.name}» создана`);
       setNewName("");
       setNewDesc("");
       setCreateOpen(false);
@@ -78,14 +97,33 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
     }
   }
 
+  async function handleCreateCollection(e: React.FormEvent) {
+    e.preventDefault();
+    if (!collName.trim()) return;
+    setCreatingColl(true);
+    try {
+      const created = await api.createCollection({ name: collName.trim(), color: collColor });
+      toast.success(`Подборка «${created.name}» создана`);
+      setCollName("");
+      setCollModalOpen(false);
+      qc.invalidateQueries({ queryKey: ["collections"] });
+      router.push(`/?collection=${created.id}`);
+      setMobileOpen(false);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не удалось создать подборку");
+    } finally {
+      setCreatingColl(false);
+    }
+  }
+
   function handleLogout() {
     clearStoredTokens();
     router.push("/login");
   }
 
   const sidebarContent = (
-    <div className="flex h-full flex-col justify-between p-4">
-      <div className="space-y-6">
+    <div className="flex h-full flex-col justify-between overflow-y-auto p-4">
+      <div className="space-y-5">
         <div className="flex items-center justify-between">
           <Link href="/" className="flex items-center gap-2.5 font-semibold tracking-tight">
             <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
@@ -98,7 +136,7 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
             variant="ghost"
             size="icon"
             onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-            title="Toggle theme"
+            title="Переключить тему"
           >
             {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </Button>
@@ -109,39 +147,94 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
             href="/"
             onClick={() => setMobileOpen(false)}
             className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors ${
-              pathname === "/" ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:bg-accent/60"
+              pathname === "/" && !activeTab && !activeCollection
+                ? "bg-accent font-medium text-foreground"
+                : "text-muted-foreground hover:bg-accent/60"
             }`}
           >
             <Inbox className="h-4 w-4" />
-            Personal Vault
+            Личный Vault
           </Link>
           <Link
             href="/?tab=favorites"
             onClick={() => setMobileOpen(false)}
-            className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-accent/60"
+            className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors ${
+              pathname === "/" && activeTab === "favorites"
+                ? "bg-accent font-medium text-foreground"
+                : "text-muted-foreground hover:bg-accent/60"
+            }`}
           >
             <Star className="h-4 w-4" />
-            Favorites
+            Избранное
           </Link>
         </nav>
 
+        {/* Named Collections */}
         <div>
-          <div className="mb-2 flex items-center justify-between px-3">
+          <div className="mb-1.5 flex items-center justify-between px-3">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Shared Groups
+              Подборки
+            </span>
+            <button
+              type="button"
+              onClick={() => setCollModalOpen(true)}
+              className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+              title="Новая подборка"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="space-y-1">
+            {collections.length === 0 ? (
+              <button
+                type="button"
+                onClick={() => setCollModalOpen(true)}
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+              >
+                <FolderHeart className="h-3.5 w-3.5" /> Создать подборку...
+              </button>
+            ) : (
+              collections.map((c) => {
+                const active = activeCollection === c.id;
+                return (
+                  <Link
+                    key={c.id}
+                    href={`/?collection=${c.id}`}
+                    onClick={() => setMobileOpen(false)}
+                    className={`flex items-center justify-between rounded-lg px-3 py-2 text-sm transition-colors ${
+                      active ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:bg-accent/60"
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2 truncate">
+                      <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: c.color }} />
+                      <span className="truncate">{c.name}</span>
+                    </span>
+                    <span className="text-[11px] text-muted-foreground">{c.item_count}</span>
+                  </Link>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Shared Groups */}
+        <div>
+          <div className="mb-1.5 flex items-center justify-between px-3">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Общие группы
             </span>
             <button
               type="button"
               onClick={() => setCreateOpen(true)}
               className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-              title="New Group"
+              title="Новая группа"
             >
               <Plus className="h-3.5 w-3.5" />
             </button>
           </div>
           <div className="space-y-1">
             {groups.length === 0 ? (
-              <p className="px-3 text-xs text-muted-foreground">No groups yet. Create one to share!</p>
+              <p className="px-3 text-xs text-muted-foreground">Пока нет групп. Создайте первую!</p>
             ) : (
               groups.map((g) => {
                 const active = pathname === `/groups/${g.id}`;
@@ -167,12 +260,12 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
         </div>
       </div>
 
-      <div className="space-y-3 border-t border-border dark:border-border/50 pt-4">
+      <div className="space-y-3 border-t border-border dark:border-border/50 pt-4 mt-4">
         <InstallPwaButton compact />
         <div className="rounded-xl border border-border dark:border-border/50 bg-muted/40 dark:bg-muted/30 p-3">
           <div className="mb-1.5 flex items-center justify-between text-xs">
             <span className="flex items-center gap-1.5 font-medium">
-              <HardDrive className="h-3.5 w-3.5 text-primary" /> Storage
+              <HardDrive className="h-3.5 w-3.5 text-primary" /> Память
             </span>
             <span className="text-muted-foreground">{usedPct}%</span>
           </div>
@@ -189,7 +282,7 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
             <p className="truncate text-xs font-medium">{user.display_name || user.username}</p>
             <p className="truncate text-[11px] text-muted-foreground">@{user.username}</p>
           </div>
-          <Button type="button" variant="ghost" size="icon" onClick={handleLogout} title="Sign out">
+          <Button type="button" variant="ghost" size="icon" onClick={handleLogout} title="Выйти">
             <LogOut className="h-4 w-4" />
           </Button>
         </div>
@@ -200,7 +293,9 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
   return (
     <div className="flex min-h-screen bg-background">
       {/* Desktop sidebar */}
-      <aside className="hidden w-64 shrink-0 border-r border-border dark:border-border/50 bg-card md:block">{sidebarContent}</aside>
+      <aside className="hidden w-64 shrink-0 border-r border-border dark:border-border/50 bg-card md:block">
+        {sidebarContent}
+      </aside>
 
       {/* Mobile header & drawer */}
       <div className="flex flex-1 flex-col min-w-0">
@@ -215,7 +310,7 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
               variant="ghost"
               size="icon"
               onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-              title="Toggle theme"
+              title="Тема"
             >
               {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </Button>
@@ -238,12 +333,9 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
       {/* Create Group Modal */}
       {createOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <form
-            onSubmit={handleCreateGroup}
-            className="w-full max-w-md space-y-4 rounded-2xl border border-border bg-card p-6 shadow-xl"
-          >
+          <form onSubmit={handleCreateGroup} className="surface-card w-full max-w-md space-y-4 p-6">
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-semibold">Create Shared Group</h2>
+              <h2 className="text-lg font-semibold">Создать общую группу</h2>
               <Button type="button" variant="ghost" size="icon" onClick={() => setCreateOpen(false)}>
                 <X className="h-4 w-4" />
               </Button>
@@ -251,41 +343,25 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
 
             <div className="space-y-3">
               <div>
-                <label className="mb-1 block text-xs font-medium">Group Name</label>
+                <label className="mb-1 block text-xs font-medium">Название группы</label>
                 <Input
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
-                  placeholder="e.g. Client Assets or Team Buffer"
+                  placeholder="Например: Экзамены или Клиенты"
                   required
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium">Description (optional)</label>
-                <Input
-                  value={newDesc}
-                  onChange={(e) => setNewDesc(e.target.value)}
-                  placeholder="What is shared in this group?"
-                />
+                <label className="mb-1 block text-xs font-medium">Описание (необязательно)</label>
+                <Input value={newDesc} onChange={(e) => setNewDesc(e.target.value)} placeholder="Для чего эта группа?" />
               </div>
               <div>
-                <label className="mb-1.5 block text-xs font-medium">Access Mode</label>
+                <label className="mb-1.5 block text-xs font-medium">Режим доступа</label>
                 <div className="space-y-2">
                   {[
-                    {
-                      id: "private" as GroupVisibility,
-                      title: "Private (Members Only)",
-                      desc: "Only invited registered members can open",
-                    },
-                    {
-                      id: "public_view" as GroupVisibility,
-                      title: "Public View (No Login)",
-                      desc: "Anyone with guest link can view & download",
-                    },
-                    {
-                      id: "public_drop" as GroupVisibility,
-                      title: "Public Drop (Guest Upload)",
-                      desc: "Guests without account can view AND drop files/notes",
-                    },
+                    { id: "private" as GroupVisibility, title: "Приватная (только участники)", desc: "Доступ только добавленным пользователям" },
+                    { id: "public_view" as GroupVisibility, title: "Публичная (просмотр без логина)", desc: "Любой по ссылке может смотреть и скачивать" },
+                    { id: "public_drop" as GroupVisibility, title: "Открытая (отправка без логина)", desc: "Гости без регистрации могут смотреть И отправлять" },
                   ].map((opt) => (
                     <button
                       key={opt.id}
@@ -304,14 +380,76 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
                   ))}
                 </div>
               </div>
+
+              <label className="flex items-center justify-between rounded-xl border border-border p-3 cursor-pointer">
+                <div>
+                  <p className="text-xs font-medium">Разрешить сохранять в подборки</p>
+                  <p className="text-[11px] text-muted-foreground">Участники смогут забирать файлы в свои личные подборки</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={newAllowSave}
+                  onChange={(e) => setNewAllowSave(e.target.checked)}
+                  className="h-4 w-4 accent-primary"
+                />
+              </label>
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="ghost" onClick={() => setCreateOpen(false)}>
-                Cancel
+                Отмена
               </Button>
               <Button type="submit" disabled={creating || !newName.trim()}>
-                {creating ? "Creating..." : "Create Group"}
+                {creating ? "Создаём..." : "Создать"}
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Create Collection Modal */}
+      {collModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <form onSubmit={handleCreateCollection} className="surface-card w-full max-w-sm space-y-4 p-6">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold">Новая подборка</h2>
+              <Button type="button" variant="ghost" size="icon" onClick={() => setCollModalOpen(false)}>
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-medium">Название</label>
+                <Input
+                  value={collName}
+                  onChange={(e) => setCollName(e.target.value)}
+                  placeholder="Например: Экзамены, Конспекты, Важное"
+                  required
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-medium">Цвет метки</label>
+                <div className="flex gap-2">
+                  {COLL_COLORS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setCollColor(c)}
+                      className={`h-7 w-7 rounded-full transition-transform ${
+                        collColor === c ? "scale-110 ring-2 ring-foreground ring-offset-2 ring-offset-background" : ""
+                      }`}
+                      style={{ backgroundColor: c }}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" onClick={() => setCollModalOpen(false)}>
+                Отмена
+              </Button>
+              <Button type="submit" disabled={creatingColl || !collName.trim()}>
+                {creatingColl ? "..." : "Создать"}
               </Button>
             </div>
           </form>

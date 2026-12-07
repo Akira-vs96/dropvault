@@ -131,6 +131,32 @@ export function GroupSettingsModal({
           </div>
         </div>
 
+        {/* Allow Save to Collections Toggle */}
+        <div className="flex items-center justify-between rounded-xl border border-border bg-muted/30 p-3.5">
+          <div className="pr-4">
+            <p className="text-xs font-semibold">Разрешить сохранять в личные подборки</p>
+            <p className="text-[11px] text-muted-foreground">
+              Если выключено, участники не смогут перетаскивать файлы группы в свои подборки (одноразовые файлы запрещены всегда).
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            disabled={!isOwner || busy}
+            checked={group.allow_save}
+            onChange={async (e) => {
+              setBusy(true);
+              try {
+                await api.updateGroup(group.id, { allow_save: e.target.checked });
+                toast.success(e.target.checked ? "Сохранение в подборки разрешено" : "Сохранение в подборки запрещено");
+                onUpdated();
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="h-4 w-4 accent-primary cursor-pointer"
+          />
+        </div>
+
         {/* Guest Link (for unregistered users) */}
         {group.visibility !== "private" && (
           <div className="rounded-xl border border-primary/30 bg-primary/5 p-4 space-y-2">
