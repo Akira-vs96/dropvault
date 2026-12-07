@@ -10,7 +10,13 @@ export const metadata: Metadata = {
   title: "DropVault — Instant Cross-Device Drop & Sync",
   description: "Share notes, links with OpenGraph previews, and files across Desktop, iPhone, Android, and Guest Groups.",
   manifest: "/manifest.json",
-  icons: { icon: "/icon-192.png", apple: "/icon-192.png" },
+  icons: {
+    icon: [
+      { url: "/icon-192.png?v=2", sizes: "192x192", type: "image/png" },
+      { url: "/icon-512.png?v=2", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [{ url: "/apple-touch-icon.png?v=2", sizes: "180x180", type: "image/png" }],
+  },
 };
 
 export const viewport: Viewport = {
