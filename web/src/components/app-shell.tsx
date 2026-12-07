@@ -166,8 +166,8 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
         </div>
       </div>
 
-      <div className="space-y-3 border-t border-border pt-4">
-        <div className="rounded-xl border border-border bg-background/60 p-3">
+      <div className="space-y-3 border-t border-border/50 pt-4">
+        <div className="rounded-xl border border-border/50 bg-muted/30 p-3">
           <div className="mb-1.5 flex items-center justify-between text-xs">
             <span className="flex items-center gap-1.5 font-medium">
               <HardDrive className="h-3.5 w-3.5 text-primary" /> Storage
@@ -198,11 +198,11 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
   return (
     <div className="flex min-h-screen bg-background">
       {/* Desktop sidebar */}
-      <aside className="hidden w-64 shrink-0 border-r border-border bg-card md:block">{sidebarContent}</aside>
+      <aside className="hidden w-64 shrink-0 border-r border-border/50 bg-card/60 md:block">{sidebarContent}</aside>
 
       {/* Mobile header & drawer */}
       <div className="flex flex-1 flex-col min-w-0">
-        <header className="flex items-center justify-between border-b border-border bg-card px-4 py-3 md:hidden">
+        <header className="flex items-center justify-between border-b border-border/50 bg-card/80 backdrop-blur-md px-4 py-3 md:hidden">
           <Link href="/" className="flex items-center gap-2 font-semibold">
             <Inbox className="h-4 w-4 text-primary" />
             <span>DropVault</span>

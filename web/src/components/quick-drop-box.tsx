@@ -166,8 +166,8 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
     <form
       onSubmit={handleSubmitTextOrLink}
       {...getRootProps()}
-      className={`rounded-2xl border bg-card p-4 transition-all ${
-        isDragActive ? "border-primary ring-2 ring-primary/30 bg-primary/5" : "border-border"
+      className={`surface-card p-4 transition-all ${
+        isDragActive ? "border-primary/70 ring-2 ring-primary/25 bg-primary/5" : "focus-within:border-primary/35"
       }`}
     >
       <input {...getInputProps()} />
@@ -205,18 +205,18 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Optional title..."
-            className="h-8 text-xs"
+            className="h-8 text-xs border-transparent bg-muted/45"
           />
           <Input
             value={tagsRaw}
             onChange={(e) => setTagsRaw(e.target.value)}
             placeholder="Tags (comma separated: work, ios, docs)"
-            className="h-8 text-xs"
+            className="h-8 text-xs border-transparent bg-muted/45"
           />
         </div>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/40 pt-3">
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" variant="secondary" size="sm" onClick={open} disabled={submitting}>
             <FileUp className="h-3.5 w-3.5" />

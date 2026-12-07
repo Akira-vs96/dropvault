@@ -155,7 +155,7 @@ function DashboardInner() {
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
           </div>
         ) : items.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-border p-12 text-center">
+          <div className="surface-card p-12 text-center">
             <p className="text-sm font-medium">Nothing here yet</p>
             <p className="mt-1 text-xs text-muted-foreground">
               {tab === "favorites"

@@ -37,7 +37,7 @@ export default function LoginPage() {
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background p-4">
-      <div className="w-full max-w-sm space-y-6 rounded-2xl border border-border bg-card p-6 shadow-xl">
+      <div className="surface-card w-full max-w-sm space-y-6 p-6">
         <div className="flex flex-col items-center text-center space-y-2">
           <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-primary text-primary-foreground">
             <Inbox className="h-5 w-5" />
