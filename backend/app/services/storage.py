@@ -48,7 +48,12 @@ def create_presigned_upload_url(file_key: str, content_type: str) -> str:
     )
 
 
-def create_presigned_download_url(file_key: str, file_name: str | None = None) -> str:
+def create_presigned_download_url(
+    file_key: str,
+    file_name: str | None = None,
+    inline: bool = False,
+    expires_in: int | None = None,
+) -> str:
     client = _get_s3_client()
     if client is None:
         return f"https://storage.local.dropvault/presigned-get/{file_key}"
@@ -56,13 +61,15 @@ def create_presigned_download_url(file_key: str, file_name: str | None = None) -
         "Bucket": settings.S3_BUCKET_NAME,
         "Key": file_key,
     }
-    if file_name:
+    if inline:
+        params["ResponseContentDisposition"] = "inline"
+    elif file_name:
         safe = sanitize_filename(file_name)
         params["ResponseContentDisposition"] = f'attachment; filename="{safe}"'
     return client.generate_presigned_url(
         "get_object",
         Params=params,
-        ExpiresIn=settings.PRESIGNED_EXPIRE_SECONDS,
+        ExpiresIn=expires_in or settings.PRESIGNED_EXPIRE_SECONDS,
     )
 
 

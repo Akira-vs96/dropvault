@@ -172,3 +172,29 @@ async def test_full_dropvault_flows():
         r = await client.post("/api/items/bulk-delete", headers=alice_headers, json={"item_ids": [item_id, file_item_id]})
         assert r.status_code == 200
         assert r.json()["deleted"] == 2
+
+        # 9. View-once (burn-after-reading) flow
+        r = await client.post("/api/items", headers=alice_headers, json={
+            "type": "text",
+            "title": "One-time code",
+            "content": "SECRET_999",
+            "view_once": True,
+        })
+        assert r.status_code == 201
+        vo_id = r.json()["id"]
+
+        # Masked in feed
+        r = await client.get("/api/items?scope=personal", headers=alice_headers)
+        vo_row = next(it for it in r.json() if it["id"] == vo_id)
+        assert vo_row["view_once"] is True
+        assert vo_row["content"] is None
+
+        # First reveal returns secret and burns
+        r = await client.post(f"/api/items/{vo_id}/reveal", headers=alice_headers)
+        assert r.status_code == 200
+        assert r.json()["content"] == "SECRET_999"
+        assert r.json()["burned"] is True
+
+        # Second reveal returns 404
+        r = await client.post(f"/api/items/{vo_id}/reveal", headers=alice_headers)
+        assert r.status_code == 404

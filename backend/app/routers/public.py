@@ -1,11 +1,11 @@
 from datetime import datetime, timedelta, timezone
 import uuid
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.database import get_db
-from app.core.deps import purge_expired_items, serialize_items
+from app.core.deps import purge_expired_items, reveal_and_maybe_burn_item, serialize_items
 from app.models.models import Group, Item
 from app.routers.items import _enrich_opengraph_bg
 from app.schemas.schemas import (
@@ -13,6 +13,7 @@ from app.schemas.schemas import (
     GuestItemCreateRequest,
     GuestPresignUploadRequest,
     ItemResponse,
+    ItemRevealResponse,
     PresignUploadResponse,
     PublicGroupResponse,
 )
@@ -116,6 +117,7 @@ async def guest_create_item(
         file_size=payload.file_size,
         tags=clean_tags,
         is_pinned=False,
+        view_once=payload.view_once,
         expires_at=expires_at,
     )
     db.add(item)
@@ -133,14 +135,31 @@ async def guest_create_item(
 async def guest_download_url(
     public_token: str,
     item_id: uuid.UUID,
+    inline: bool = Query(default=False),
     db: AsyncSession = Depends(get_db),
 ):
     group = await _get_public_group(db, public_token)
     item = await db.get(Item, item_id)
     if not item or item.group_id != group.id:
         raise HTTPException(status_code=404, detail="Item not found in this group")
+    if item.view_once:
+        raise HTTPException(status_code=403, detail="View-once items can only be opened via reveal")
     if item.type != "file" or not item.file_key:
         raise HTTPException(status_code=400, detail="Item is not a downloadable file")
 
-    url = create_presigned_download_url(item.file_key, item.file_name)
+    url = create_presigned_download_url(item.file_key, item.file_name, inline=inline)
     return DownloadUrlResponse(download_url=url, expires_in=settings.PRESIGNED_EXPIRE_SECONDS)
+
+
+@router.post("/{public_token}/items/{item_id}/reveal", response_model=ItemRevealResponse)
+async def guest_reveal_item(
+    public_token: str,
+    item_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+):
+    group = await _get_public_group(db, public_token)
+    item = await db.get(Item, item_id)
+    if not item or item.group_id != group.id:
+        raise HTTPException(status_code=404, detail="Item not found or already burned")
+    return await reveal_and_maybe_burn_item(db, item, background_tasks)

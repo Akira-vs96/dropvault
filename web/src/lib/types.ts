@@ -40,9 +40,21 @@ export interface Item {
   tags: string[];
   is_pinned: boolean;
   is_favorite: boolean;
+  view_once?: boolean;
   expires_at?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface ItemRevealResponse {
+  id: string;
+  type: ItemType;
+  title: string | null;
+  content: string | null;
+  view_url: string | null;
+  file_name: string | null;
+  file_mime: string | null;
+  burned: boolean;
 }
 
 export interface Group {

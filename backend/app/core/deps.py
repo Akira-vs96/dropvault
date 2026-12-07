@@ -1,14 +1,15 @@
+import asyncio
 from datetime import datetime, timezone
 import uuid
-from fastapi import Depends, HTTPException, status
+from fastapi import BackgroundTasks, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import decode_token
 from app.models.models import Favorite, Group, GroupMember, Item, User
-from app.schemas.schemas import ItemResponse
-from app.services.storage import delete_object
+from app.schemas.schemas import ItemResponse, ItemRevealResponse
+from app.services.storage import create_presigned_download_url, delete_object
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -102,6 +103,7 @@ async def serialize_items(
             if it.owner_id
             else (it.guest_author_name or "Guest")
         )
+        is_view_once = bool(it.view_once)
         out.append(
             ItemResponse(
                 id=it.id,
@@ -112,10 +114,10 @@ async def serialize_items(
                 group_name=groups_map.get(it.group_id) if it.group_id else None,
                 type=it.type,
                 title=it.title,
-                content=it.content,
-                og_title=it.og_title,
-                og_description=it.og_description,
-                og_image=it.og_image,
+                content=None if is_view_once else it.content,
+                og_title=None if is_view_once else it.og_title,
+                og_description=None if is_view_once else it.og_description,
+                og_image=None if is_view_once else it.og_image,
                 og_favicon=it.og_favicon,
                 file_key=it.file_key,
                 file_name=it.file_name,
@@ -124,12 +126,51 @@ async def serialize_items(
                 tags=list(it.tags or []),
                 is_pinned=it.is_pinned,
                 is_favorite=it.id in fav_ids,
+                view_once=is_view_once,
                 expires_at=it.expires_at,
                 created_at=it.created_at,
                 updated_at=it.updated_at,
             )
         )
     return out
+
+
+async def _delayed_delete_r2(file_key: str) -> None:
+    await asyncio.sleep(120)
+    delete_object(file_key)
+
+
+async def reveal_and_maybe_burn_item(
+    db: AsyncSession, item: Item, background_tasks: BackgroundTasks
+) -> ItemRevealResponse:
+    """Return full content / short-lived inline preview URL, burning view-once items."""
+    view_url = None
+    if item.type == "file" and item.file_key:
+        ttl = 90 if item.view_once else None
+        view_url = create_presigned_download_url(item.file_key, item.file_name, inline=True, expires_in=ttl)
+
+    resp = ItemRevealResponse(
+        id=item.id,
+        type=item.type,
+        title=item.title,
+        content=item.content,
+        view_url=view_url,
+        file_name=item.file_name,
+        file_mime=item.file_mime,
+        burned=bool(item.view_once),
+    )
+
+    if item.view_once:
+        if item.file_key:
+            if item.file_size and item.owner_id:
+                owner = await db.get(User, item.owner_id)
+                if owner:
+                    owner.storage_used_bytes = max(0, owner.storage_used_bytes - item.file_size)
+            background_tasks.add_task(_delayed_delete_r2, item.file_key)
+        await db.delete(item)
+        await db.commit()
+
+    return resp
 
 
 async def remove_item_with_storage(db: AsyncSession, item: Item) -> None:

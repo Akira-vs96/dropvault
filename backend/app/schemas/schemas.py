@@ -84,6 +84,7 @@ class ItemCreateRequest(BaseModel):
     file_size: int | None = None
     tags: list[str] = Field(default_factory=list, max_length=20)
     is_pinned: bool = False
+    view_once: bool = False
     expires_in_minutes: int | None = Field(default=None, ge=1, le=43200)
 
 
@@ -97,6 +98,7 @@ class GuestItemCreateRequest(BaseModel):
     file_mime: str | None = None
     file_size: int | None = None
     tags: list[str] = Field(default_factory=list, max_length=10)
+    view_once: bool = False
     expires_in_minutes: int | None = Field(default=None, ge=1, le=43200)
 
 
@@ -136,9 +138,21 @@ class ItemResponse(BaseModel):
     tags: list[str]
     is_pinned: bool
     is_favorite: bool = False
+    view_once: bool = False
     expires_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class ItemRevealResponse(BaseModel):
+    id: uuid.UUID
+    type: str
+    title: str | None
+    content: str | None
+    view_url: str | None = None
+    file_name: str | None = None
+    file_mime: str | None = None
+    burned: bool = True
 
 
 # ---------- Groups ----------

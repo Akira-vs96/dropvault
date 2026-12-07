@@ -12,6 +12,7 @@ from app.core.deps import (
     purge_expired_items,
     remove_item_with_storage,
     require_group_member,
+    reveal_and_maybe_burn_item,
     serialize_items,
 )
 from app.models.models import GroupMember, Item, User
@@ -20,6 +21,7 @@ from app.schemas.schemas import (
     DownloadUrlResponse,
     ItemCreateRequest,
     ItemResponse,
+    ItemRevealResponse,
     ItemUpdateRequest,
     PresignUploadRequest,
     PresignUploadResponse,
@@ -172,6 +174,7 @@ async def create_item(
         file_size=payload.file_size,
         tags=clean_tags,
         is_pinned=payload.is_pinned,
+        view_once=payload.view_once,
         expires_at=expires_at,
     )
     db.add(item)
@@ -266,6 +269,7 @@ async def delete_item(
 @router.get("/items/{item_id}/download-url", response_model=DownloadUrlResponse)
 async def get_download_url(
     item_id: uuid.UUID,
+    inline: bool = Query(default=False),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -273,8 +277,24 @@ async def get_download_url(
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
     await ensure_can_access_item(db, item, current_user)
+    if item.view_once:
+        raise HTTPException(status_code=403, detail="View-once items can only be opened via reveal")
     if item.type != "file" or not item.file_key:
         raise HTTPException(status_code=400, detail="Item is not a downloadable file")
 
-    url = create_presigned_download_url(item.file_key, item.file_name)
+    url = create_presigned_download_url(item.file_key, item.file_name, inline=inline)
     return DownloadUrlResponse(download_url=url, expires_in=settings.PRESIGNED_EXPIRE_SECONDS)
+
+
+@router.post("/items/{item_id}/reveal", response_model=ItemRevealResponse)
+async def reveal_item(
+    item_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    item = await db.get(Item, item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Item not found or already burned")
+    await ensure_can_access_item(db, item, current_user)
+    return await reveal_and_maybe_burn_item(db, item, background_tasks)

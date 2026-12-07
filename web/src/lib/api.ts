@@ -1,4 +1,4 @@
-import type { Group, GroupMember, GroupVisibility, Item, PublicGroup, TokenResponse, User } from "./types";
+import type { Group, GroupMember, GroupVisibility, Item, ItemRevealResponse, PublicGroup, TokenResponse, User } from "./types";
 
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_URL ||
@@ -108,7 +108,9 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  getDownloadUrl: (id: string) => apiFetch<{ download_url: string; expires_in: number }>(`/api/items/${id}/download-url`),
+  getDownloadUrl: (id: string, inline = false) =>
+    apiFetch<{ download_url: string; expires_in: number }>(`/api/items/${id}/download-url?inline=${inline}`),
+  revealItem: (id: string) => apiFetch<ItemRevealResponse>(`/api/items/${id}/reveal`, { method: "POST" }),
 
   listFavorites: () => apiFetch<Item[]>("/api/favorites"),
   addFavorite: (id: string) => apiFetch<unknown>(`/api/favorites/${id}`, { method: "POST" }),
@@ -146,10 +148,16 @@ export const api = {
     ),
   guestCreateItem: (publicToken: string, body: Record<string, unknown>) =>
     apiFetch<Item>(`/api/public/groups/${publicToken}/items`, { method: "POST", body: JSON.stringify(body) }, false),
-  guestDownloadUrl: (publicToken: string, itemId: string) =>
+  guestDownloadUrl: (publicToken: string, itemId: string, inline = false) =>
     apiFetch<{ download_url: string; expires_in: number }>(
-      `/api/public/groups/${publicToken}/items/${itemId}/download-url`,
+      `/api/public/groups/${publicToken}/items/${itemId}/download-url?inline=${inline}`,
       {},
+      false
+    ),
+  guestRevealItem: (publicToken: string, itemId: string) =>
+    apiFetch<ItemRevealResponse>(
+      `/api/public/groups/${publicToken}/items/${itemId}/reveal`,
+      { method: "POST" },
       false
     ),
 };

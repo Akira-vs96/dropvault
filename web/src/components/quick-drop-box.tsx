@@ -2,7 +2,21 @@
 
 import * as React from "react";
 import { useDropzone } from "react-dropzone";
-import { ClipboardPaste, Clock, FileText, FileUp, Link2, Loader2, Send, Type, X } from "lucide-react";
+import {
+  ClipboardPaste,
+  Clock,
+  FileAudio,
+  FileText,
+  FileUp,
+  Flame,
+  Image as ImageIcon,
+  Link2,
+  Loader2,
+  Mic,
+  Send,
+  Square,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,12 +35,12 @@ interface StagedFile {
   previewUrl: string | null;
 }
 
-const EXPIRATION_OPTIONS = [
-  { label: "Без автоудаления", value: "" },
-  { label: "Удалить через 15 мин", value: "15" },
-  { label: "Удалить через 1 час", value: "60" },
-  { label: "Удалить через 24 часа", value: "1440" },
-  { label: "Удалить через 7 дней", value: "10080" },
+const EXPIRATION_PILLS = [
+  { label: "∞", title: "Без автоудаления", value: "" },
+  { label: "15м", title: "Удалить через 15 мин", value: "15" },
+  { label: "1ч", title: "Удалить через 1 час", value: "60" },
+  { label: "24ч", title: "Удалить через 24 часа", value: "1440" },
+  { label: "7д", title: "Удалить через 7 дней", value: "10080" },
 ];
 
 export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: QuickDropBoxProps) {
@@ -35,10 +49,20 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
   const [tagsRaw, setTagsRaw] = React.useState("");
   const [guestName, setGuestName] = React.useState("");
   const [expiresIn, setExpiresIn] = React.useState("");
+  const [viewOnce, setViewOnce] = React.useState(false);
   const [pendingFiles, setPendingFiles] = React.useState<StagedFile[]>([]);
   const [submitting, setSubmitting] = React.useState(false);
   const [uploadProgress, setUploadProgress] = React.useState<string | null>(null);
-  const fileInputRef = React.useRef<HTMLInputElement>(null);
+
+  // Voice recording (ГС)
+  const [recording, setRecording] = React.useState(false);
+  const [recordSecs, setRecordSecs] = React.useState(0);
+  const mediaRecorderRef = React.useRef<MediaRecorder | null>(null);
+  const recordChunksRef = React.useRef<BlobPart[]>([]);
+  const recordTimerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const docInputRef = React.useRef<HTMLInputElement>(null);
+  const mediaInputRef = React.useRef<HTMLInputElement>(null);
 
   const detectedUrl = looksLikeUrl(text);
 
@@ -50,6 +74,12 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
     };
   }, [pendingFiles]);
 
+  React.useEffect(() => {
+    return () => {
+      if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+    };
+  }, []);
+
   const stageFiles = React.useCallback((files: File[]) => {
     if (!files.length) return;
     const added: StagedFile[] = files.map((file) => ({
@@ -58,7 +88,7 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
       previewUrl: file.type.startsWith("image/") ? URL.createObjectURL(file) : null,
     }));
     setPendingFiles((prev) => [...prev, ...added]);
-    toast.info(`Прикреплено: ${files.length}. Укажите тему/таймер и нажмите «Отправить»`);
+    toast.info(`Прикреплено: ${files.length}. Нажмите «Отправить»`);
   }, []);
 
   function removeStagedFile(id: string) {
@@ -67,6 +97,55 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
       if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
       return prev.filter((f) => f.id !== id);
     });
+  }
+
+  async function toggleVoiceRecord() {
+    if (recording && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setRecording(false);
+      if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      toast.error("Запись голоса не поддерживается этим браузером");
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/mp4")
+          ? "audio/mp4"
+          : "audio/webm";
+      const recorder = new MediaRecorder(stream, { mimeType });
+      recordChunksRef.current = [];
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) recordChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const ext = mimeType.includes("mp4") ? "m4a" : "webm";
+        const cleanMime = mimeType.split(";")[0];
+        const blob = new Blob(recordChunksRef.current, { type: cleanMime });
+        const stamp = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }).replace(":", "-");
+        const voiceFile = new File([blob], `voice_${stamp}.${ext}`, { type: cleanMime });
+        stageFiles([voiceFile]);
+        setRecordSecs(0);
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+      setRecordSecs(0);
+      recordTimerRef.current = setInterval(() => {
+        setRecordSecs((s) => s + 1);
+      }, 1000);
+    } catch {
+      toast.error("Разрешите доступ к микрофону для записи ГС");
+    }
   }
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
@@ -129,6 +208,7 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
               file_size: file.size,
               tags,
               guest_author_name: guestName.trim() || "Guest",
+              view_once: viewOnce,
               expires_in_minutes: expMins,
             });
           } else {
@@ -142,6 +222,7 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
               file_mime: mime,
               file_size: file.size,
               tags,
+              view_once: viewOnce,
               expires_in_minutes: expMins,
             });
           }
@@ -153,7 +234,7 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
         toast.success(
           pendingFiles.length > 1
             ? `Загружено файлов: ${pendingFiles.length}`
-            : `Файл «${title.trim() || pendingFiles[0].file.name}» сохранён`
+            : `Сохранено: ${title.trim() || pendingFiles[0].file.name}`
         );
       } else {
         const itemType = looksLikeUrl(content) ? "link" : "text";
@@ -164,6 +245,7 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
             content,
             tags,
             guest_author_name: guestName.trim() || "Guest",
+            view_once: viewOnce,
             expires_in_minutes: expMins,
           });
         } else {
@@ -173,15 +255,17 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
             content,
             group_id: groupId,
             tags,
+            view_once: viewOnce,
             expires_in_minutes: expMins,
           });
         }
-        toast.success(itemType === "link" ? "Ссылка сохранена" : "Заметка сохранена");
+        toast.success(viewOnce ? "Одноразовый дроп сохранён" : itemType === "link" ? "Ссылка сохранена" : "Заметка сохранена");
       }
 
       setText("");
       setTitle("");
       setTagsRaw("");
+      setViewOnce(false);
       onDropped();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to save drop");
@@ -205,6 +289,8 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
     }
   }
 
+  const formatTimer = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+
   return (
     <form
       onSubmit={handleSubmit}
@@ -214,10 +300,24 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
       }`}
     >
       <input {...getInputProps()} />
+      {/* Explicit document/archive/audio accept forces Android to show Files/Documents picker instead of Camera-only */}
       <input
-        ref={fileInputRef}
+        ref={docInputRef}
         type="file"
         multiple
+        accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.rar,.7z,.json,.md,.mp3,.wav,.m4a,.ogg,.aac,application/*,text/*,audio/*"
+        className="hidden"
+        onChange={(e) => {
+          const files = e.target.files ? Array.from(e.target.files) : [];
+          if (files.length) stageFiles(files);
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={mediaInputRef}
+        type="file"
+        multiple
+        accept="image/*,video/*"
         className="hidden"
         onChange={(e) => {
           const files = e.target.files ? Array.from(e.target.files) : [];
@@ -237,7 +337,7 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
         </div>
       )}
 
-      {/* Staged Files / Photos Preview */}
+      {/* Staged Files / Photos / Voice Notes Preview */}
       {pendingFiles.length > 0 && (
         <div className="mb-3 flex flex-wrap gap-2">
           {pendingFiles.map((pf) => (
@@ -247,6 +347,10 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
             >
               {pf.previewUrl ? (
                 <img src={pf.previewUrl} alt={pf.file.name} className="h-10 w-10 rounded-lg object-cover shrink-0" />
+              ) : pf.file.type.startsWith("audio/") ? (
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-indigo-500/20 text-indigo-400">
+                  <FileAudio className="h-4 w-4" />
+                </div>
               ) : (
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
                   <FileText className="h-4 w-4" />
@@ -260,7 +364,7 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
                 type="button"
                 onClick={() => removeStagedFile(pf.id)}
                 className="rounded-md p-1 text-muted-foreground hover:bg-background hover:text-foreground"
-                title="Убрать файл"
+                title="Убрать"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -273,7 +377,7 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
         <Input
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder="Название / Тема (о чём файл, фото или заметка)..."
+          placeholder="Название / Тема (о чём файл, ГС или заметка)..."
           className="h-9 text-sm font-medium"
         />
 
@@ -290,64 +394,109 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
             isDragActive
               ? "Отпустите файлы здесь..."
               : pendingFiles.length > 0
-                ? "Добавьте пояснение или комментарий к файлу/фото (необязательно)..."
+                ? "Добавьте описание или комментарий (необязательно)..."
                 : "Напишите текст, код, заметку или вставьте ссылку (https://...)..."
           }
           className="w-full resize-y rounded-xl border border-input bg-white dark:border-border/70 dark:bg-muted/35 p-3 text-base sm:text-sm outline-none transition-all placeholder:text-muted-foreground/80 focus:border-primary focus:ring-2 focus:ring-primary/20"
         />
 
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <Input
-            value={tagsRaw}
-            onChange={(e) => setTagsRaw(e.target.value)}
-            placeholder="Теги: работа, фото, чек, доки"
-            className="h-9 text-sm sm:text-xs"
-          />
-          <div className="flex items-center gap-1.5 rounded-lg border border-input bg-white dark:border-border/70 dark:bg-muted/40 px-2.5 h-9">
-            <Clock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-            <select
-              value={expiresIn}
-              onChange={(e) => setExpiresIn(e.target.value)}
-              className="w-full bg-transparent text-xs outline-none text-foreground"
-              aria-label="Автоудаление"
-            >
-              {EXPIRATION_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value} className="bg-card text-foreground">
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+        <Input
+          value={tagsRaw}
+          onChange={(e) => setTagsRaw(e.target.value)}
+          placeholder="Теги через запятую: учёба, билеты, гс, важно..."
+          className="h-9 text-sm sm:text-xs"
+        />
+
+        {/* Custom Segmented Controls: Auto-Delete + View-Once */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <div className="flex items-center gap-1 rounded-xl border border-border/80 dark:border-border/60 bg-muted/40 p-1">
+            <Clock className="ml-1.5 mr-1 h-3.5 w-3.5 text-muted-foreground shrink-0" />
+            {EXPIRATION_PILLS.map((pill) => {
+              const active = expiresIn === pill.value;
+              return (
+                <button
+                  key={pill.label}
+                  type="button"
+                  title={pill.title}
+                  onClick={() => setExpiresIn(pill.value)}
+                  className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-all ${
+                    active
+                      ? "bg-primary text-primary-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              );
+            })}
           </div>
+
+          <button
+            type="button"
+            onClick={() => setViewOnce(!viewOnce)}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-all ${
+              viewOnce
+                ? "border-amber-500/60 bg-amber-500/15 text-amber-500"
+                : "border-border/80 dark:border-border/60 bg-muted/40 text-muted-foreground hover:text-foreground"
+            }`}
+            title="После первого просмотра запись удаляется (без скачивания)"
+          >
+            <Flame className="h-3.5 w-3.5" />
+            1 просмотр
+          </button>
         </div>
       </div>
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/80 dark:border-border/40 pt-3">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <Button
             type="button"
             variant="secondary"
             size="sm"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={submitting}
+            onClick={() => docInputRef.current?.click()}
+            disabled={submitting || recording}
           >
             <FileUp className="h-3.5 w-3.5" />
-            Файл / Фото
+            Документ / Файл
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => mediaInputRef.current?.click()}
+            disabled={submitting || recording}
+          >
+            <ImageIcon className="h-3.5 w-3.5" />
+            Фото / Видео
+          </Button>
+          <Button
+            type="button"
+            variant={recording ? "destructive" : "secondary"}
+            size="sm"
+            onClick={toggleVoiceRecord}
+            disabled={submitting}
+          >
+            {recording ? (
+              <>
+                <Square className="h-3 w-3 fill-current" />
+                Стоп {formatTimer(recordSecs)}
+              </>
+            ) : (
+              <>
+                <Mic className="h-3.5 w-3.5" />
+                ГС
+              </>
+            )}
           </Button>
           <Button type="button" variant="ghost" size="sm" onClick={handlePasteClipboard} disabled={submitting}>
             <ClipboardPaste className="h-3.5 w-3.5" />
             Вставить
           </Button>
-          <span className="hidden sm:inline-flex items-center gap-1 text-xs text-muted-foreground">
-            {detectedUrl ? (
-              <>
-                <Link2 className="h-3 w-3 text-primary" /> Ссылка (OpenGraph)
-              </>
-            ) : (
-              <>
-                <Type className="h-3 w-3" /> Перетащите или выберите файлы
-              </>
-            )}
-          </span>
+          {detectedUrl && (
+            <span className="hidden sm:inline-flex items-center gap-1 text-xs text-primary">
+              <Link2 className="h-3 w-3" /> Ссылка
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2 ml-auto">
@@ -357,7 +506,7 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
               {uploadProgress}
             </span>
           )}
-          <Button type="submit" size="sm" disabled={submitting || (!text.trim() && pendingFiles.length === 0)}>
+          <Button type="submit" size="sm" disabled={submitting || recording || (!text.trim() && pendingFiles.length === 0)}>
             {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
             Отправить
           </Button>

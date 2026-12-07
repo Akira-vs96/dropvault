@@ -2,12 +2,12 @@
   "id": "/",
   "name": "DropVault",
   "short_name": "DropVault",
-  "description": "Instant cross-device drop & sync for notes, links, and files.",
+  "description": "Instant cross-device drop & sync for notes, links, voice notes, and files.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#09090B",
-  "theme_color": "#6366F1",
+  "theme_color": "#09090B",
   "icons": [
     {
       "src": "/icon-192.png?v=2",

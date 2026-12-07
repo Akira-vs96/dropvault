@@ -133,6 +133,7 @@ class Item(Base):
     file_size: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     tags: Mapped[list[str]] = mapped_column(TagsType, nullable=False, default=list, server_default=text("'{}'"))
     is_pinned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    view_once: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now()
