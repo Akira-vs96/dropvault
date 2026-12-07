@@ -61,6 +61,7 @@ export function ItemCard({
   const [editTitle, setEditTitle] = React.useState(item.title || "");
   const [editContent, setEditContent] = React.useState(item.content || "");
   const [editTags, setEditTags] = React.useState((item.tags || []).join(", "));
+  const [editExpiry, setEditExpiry] = React.useState<string>("keep");
   const [saving, setSaving] = React.useState(false);
 
   async function handleCopy() {
@@ -115,15 +116,23 @@ export function ItemCard({
     e.preventDefault();
     setSaving(true);
     try {
-      await api.updateItem(item.id, {
+      const body: Record<string, unknown> = {
         title: editTitle.trim() || "",
-        content: item.type !== "file" ? editContent.trim() : undefined,
+        content: editContent.trim(),
         tags: editTags
           .split(",")
           .map((t) => t.trim())
           .filter(Boolean),
-      });
+      };
+      if (editExpiry === "clear") {
+        body.clear_expiration = true;
+      } else if (editExpiry !== "keep") {
+        body.expires_in_minutes = Number(editExpiry);
+      }
+
+      await api.updateItem(item.id, body);
       setEditing(false);
+      setEditExpiry("keep");
       toast.success("Сохранено");
       onChanged();
     } catch (err) {
@@ -189,23 +198,34 @@ export function ItemCard({
             <Input
               value={editTitle}
               onChange={(e) => setEditTitle(e.target.value)}
-              placeholder="Заголовок"
-              className="h-8 text-xs"
+              placeholder="Название / Тема"
+              className="h-8 text-xs font-medium"
             />
-            {item.type !== "file" && (
-              <textarea
-                value={editContent}
-                onChange={(e) => setEditContent(e.target.value)}
-                rows={3}
-                className="w-full rounded-lg border border-input bg-background p-2 text-xs outline-none focus:border-primary"
-              />
-            )}
+            <textarea
+              value={editContent}
+              onChange={(e) => setEditContent(e.target.value)}
+              placeholder={item.type === "file" ? "Описание файла или фото..." : "Текст или ссылка..."}
+              rows={3}
+              className="w-full rounded-lg border border-input bg-background p-2 text-xs outline-none focus:border-primary"
+            />
             <Input
               value={editTags}
               onChange={(e) => setEditTags(e.target.value)}
               placeholder="Теги через запятую"
               className="h-8 text-xs"
             />
+            <select
+              value={editExpiry}
+              onChange={(e) => setEditExpiry(e.target.value)}
+              className="h-8 w-full rounded-lg border border-input bg-background px-2 text-xs outline-none"
+            >
+              <option value="keep">Срок автоудаления: не менять</option>
+              <option value="clear">Убрать автоудаление</option>
+              <option value="15">Удалить через 15 мин</option>
+              <option value="60">Удалить через 1 час</option>
+              <option value="1440">Удалить через 24 часа</option>
+              <option value="10080">Удалить через 7 дней</option>
+            </select>
             <div className="flex justify-end gap-1.5">
               <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(false)}>
                 <X className="h-3.5 w-3.5" /> Отмена
@@ -259,21 +279,28 @@ export function ItemCard({
             )}
 
             {item.type === "file" && (
-              <div className="flex items-center justify-between rounded-xl border border-border/70 dark:border-transparent bg-muted/50 p-3">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
-                    <FileText className="h-4 w-4" />
+              <div className="space-y-2">
+                <div className="flex items-center justify-between rounded-xl border border-border/70 dark:border-transparent bg-muted/50 p-3">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
+                      <FileText className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-medium">{item.file_name}</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        {formatBytes(item.file_size)} · {item.file_mime || "file"}
+                      </p>
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <p className="truncate text-xs font-medium">{item.file_name}</p>
-                    <p className="text-[11px] text-muted-foreground">
-                      {formatBytes(item.file_size)} · {item.file_mime || "file"}
-                    </p>
-                  </div>
+                  <Button type="button" size="sm" variant="secondary" onClick={handleDownload}>
+                    <Download className="h-3.5 w-3.5" />
+                  </Button>
                 </div>
-                <Button type="button" size="sm" variant="secondary" onClick={handleDownload}>
-                  <Download className="h-3.5 w-3.5" />
-                </Button>
+                {item.content && (
+                  <p className="whitespace-pre-wrap break-words text-xs text-muted-foreground px-1">
+                    {item.content}
+                  </p>
+                )}
               </div>
             )}
 

@@ -3,13 +3,21 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, Text, TextInput, View 
 import * as Clipboard from "expo-clipboard";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
-import { ClipboardPaste, FileUp, Image as ImageIcon, Send } from "lucide-react-native";
+import { ClipboardPaste, FileUp, Image as ImageIcon, Send, X } from "lucide-react-native";
 import { mobileApi } from "@/lib/api";
+
+interface StagedAsset {
+  uri: string;
+  name: string;
+  mime: string;
+  size: number;
+}
 
 export default function DropScreen() {
   const [text, setText] = useState("");
   const [title, setTitle] = useState("");
   const [expiresIn, setExpiresIn] = useState<number | null>(null);
+  const [pendingAsset, setPendingAsset] = useState<StagedAsset | null>(null);
   const [busy, setBusy] = useState(false);
 
   const expOptions: Array<{ label: string; mins: number | null }> = [
@@ -26,55 +34,51 @@ export default function DropScreen() {
     else Alert.alert("Clipboard", "Clipboard is empty");
   }
 
-  async function dropTextOrLink() {
+  async function submitDrop() {
     const trimmed = text.trim();
-    if (!trimmed) return;
+    if (!trimmed && !pendingAsset) return;
     setBusy(true);
     try {
-      const isUrl = /^https?:\/\/\S+$/i.test(trimmed);
-      await mobileApi.createItem({
-        type: isUrl ? "link" : "text",
-        title: title.trim() || null,
-        content: trimmed,
-        expires_in_minutes: expiresIn,
-      });
-      setText("");
-      setTitle("");
-      Alert.alert("Dropped!", isUrl ? "Link saved" : "Note saved");
+      if (pendingAsset) {
+        const presign = await mobileApi.presignUpload(pendingAsset.name, pendingAsset.mime, pendingAsset.size);
+        if (!presign.upload_url.includes("storage.local.dropvault")) {
+          const blobResp = await fetch(pendingAsset.uri);
+          const blob = await blobResp.blob();
+          const putRes = await fetch(presign.upload_url, {
+            method: "PUT",
+            headers: { "Content-Type": pendingAsset.mime },
+            body: blob,
+          });
+          if (!putRes.ok) throw new Error(`Upload failed (${putRes.status})`);
+        }
+        await mobileApi.createItem({
+          type: "file",
+          title: title.trim() || pendingAsset.name,
+          content: trimmed || null,
+          file_key: presign.file_key,
+          file_name: pendingAsset.name,
+          file_mime: pendingAsset.mime,
+          file_size: pendingAsset.size,
+          expires_in_minutes: expiresIn,
+        });
+        setPendingAsset(null);
+        setTitle("");
+        setText("");
+        Alert.alert("Dropped!", `${pendingAsset.name} synced to DropVault`);
+      } else {
+        const isUrl = /^https?:\/\/\S+$/i.test(trimmed);
+        await mobileApi.createItem({
+          type: isUrl ? "link" : "text",
+          title: title.trim() || null,
+          content: trimmed,
+          expires_in_minutes: expiresIn,
+        });
+        setText("");
+        setTitle("");
+        Alert.alert("Dropped!", isUrl ? "Link saved" : "Note saved");
+      }
     } catch (e) {
       Alert.alert("Error", e instanceof Error ? e.message : "Failed");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function uploadAsset(uri: string, name: string, mime: string, size: number) {
-    setBusy(true);
-    try {
-      const presign = await mobileApi.presignUpload(name, mime, size);
-      if (!presign.upload_url.includes("storage.local.dropvault")) {
-        const blobResp = await fetch(uri);
-        const blob = await blobResp.blob();
-        const putRes = await fetch(presign.upload_url, {
-          method: "PUT",
-          headers: { "Content-Type": mime },
-          body: blob,
-        });
-        if (!putRes.ok) throw new Error(`Upload failed (${putRes.status})`);
-      }
-      await mobileApi.createItem({
-        type: "file",
-        title: title.trim() || name,
-        file_key: presign.file_key,
-        file_name: name,
-        file_mime: mime,
-        file_size: size,
-        expires_in_minutes: expiresIn,
-      });
-      setTitle("");
-      Alert.alert("Uploaded!", `${name} synced to DropVault`);
-    } catch (e) {
-      Alert.alert("Upload Error", e instanceof Error ? e.message : "Failed");
     } finally {
       setBusy(false);
     }
@@ -84,38 +88,59 @@ export default function DropScreen() {
     const res = await ImagePicker.launchImageLibraryAsync({ quality: 0.9 });
     if (res.canceled || !res.assets[0]) return;
     const a = res.assets[0];
-    await uploadAsset(a.uri, a.fileName || `photo_${Date.now()}.jpg`, a.mimeType || "image/jpeg", a.fileSize || 102400);
+    setPendingAsset({
+      uri: a.uri,
+      name: a.fileName || `photo_${Date.now()}.jpg`,
+      mime: a.mimeType || "image/jpeg",
+      size: a.fileSize || 102400,
+    });
   }
 
   async function pickFile() {
     const res = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true });
     if (res.canceled || !res.assets[0]) return;
     const a = res.assets[0];
-    await uploadAsset(a.uri, a.name, a.mimeType || "application/octet-stream", a.size || 1024);
+    setPendingAsset({
+      uri: a.uri,
+      name: a.name,
+      mime: a.mimeType || "application/octet-stream",
+      size: a.size || 1024,
+    });
   }
 
   return (
     <ScrollView className="flex-1 bg-[#09090B] pt-14 px-4">
       <Text className="text-2xl font-bold text-[#FAFAFA]">Quick Drop</Text>
-      <Text className="text-xs text-[#A1A1AA] mb-5">Send text, links, photos, or documents instantly</Text>
+      <Text className="text-xs text-[#A1A1AA] mb-5">Title, caption & timer work for files, photos, links & text</Text>
 
       <View className="bg-[#18181B] border border-[#27272A] rounded-2xl p-4 mb-4">
+        {pendingAsset && (
+          <View className="flex-row items-center justify-between bg-[#6366F1]/15 border border-[#6366F1]/40 rounded-xl px-3 py-2 mb-3">
+            <Text className="text-xs text-[#FAFAFA] flex-1 mr-2" numberOfLines={1}>
+              {pendingAsset.name}
+            </Text>
+            <Pressable onPress={() => setPendingAsset(null)}>
+              <X color="#A1A1AA" size={16} />
+            </Pressable>
+          </View>
+        )}
+
         <TextInput
           value={title}
           onChangeText={setTitle}
-          placeholder="Optional title..."
+          placeholder="Title / Topic (what is this file or note about?)..."
           placeholderTextColor="#71717A"
           className="bg-[#09090B] border border-[#27272A] rounded-xl px-3 py-2.5 text-white text-xs mb-3"
         />
         <TextInput
           value={text}
           onChangeText={setText}
-          placeholder="Paste text, code, or https:// link..."
+          placeholder={pendingAsset ? "Optional description for this file/photo..." : "Write text, code, or https:// link..."}
           placeholderTextColor="#71717A"
           multiline
-          numberOfLines={5}
+          numberOfLines={4}
           textAlignVertical="top"
-          className="bg-[#09090B] border border-[#27272A] rounded-xl p-3 text-white text-sm min-h-[120px] mb-3"
+          className="bg-[#09090B] border border-[#27272A] rounded-xl p-3 text-white text-sm min-h-[110px] mb-3"
         />
 
         <View className="flex-row gap-1.5 mb-3">
@@ -141,12 +166,12 @@ export default function DropScreen() {
             <Text className="text-white text-xs font-medium">Paste</Text>
           </Pressable>
           <Pressable
-            onPress={dropTextOrLink}
-            disabled={busy || !text.trim()}
+            onPress={submitDrop}
+            disabled={busy || (!text.trim() && !pendingAsset)}
             className="flex-1 flex-row items-center justify-center gap-2 bg-[#6366F1] rounded-xl py-3"
           >
             {busy ? <ActivityIndicator color="#FFF" /> : <Send color="#FFF" size={16} />}
-            <Text className="text-white text-xs font-semibold">Drop Note/Link</Text>
+            <Text className="text-white text-xs font-semibold">Drop</Text>
           </Pressable>
         </View>
       </View>
