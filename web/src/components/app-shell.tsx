@@ -167,9 +167,9 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
         </div>
       </div>
 
-      <div className="space-y-3 border-t border-border/50 pt-4">
+      <div className="space-y-3 border-t border-border dark:border-border/50 pt-4">
         <InstallPwaButton compact />
-        <div className="rounded-xl border border-border/50 bg-muted/30 p-3">
+        <div className="rounded-xl border border-border dark:border-border/50 bg-muted/40 dark:bg-muted/30 p-3">
           <div className="mb-1.5 flex items-center justify-between text-xs">
             <span className="flex items-center gap-1.5 font-medium">
               <HardDrive className="h-3.5 w-3.5 text-primary" /> Storage
@@ -200,18 +200,29 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
   return (
     <div className="flex min-h-screen bg-background">
       {/* Desktop sidebar */}
-      <aside className="hidden w-64 shrink-0 border-r border-border/50 bg-card/60 md:block">{sidebarContent}</aside>
+      <aside className="hidden w-64 shrink-0 border-r border-border dark:border-border/50 bg-card md:block">{sidebarContent}</aside>
 
       {/* Mobile header & drawer */}
       <div className="flex flex-1 flex-col min-w-0">
-        <header className="flex items-center justify-between border-b border-border/50 bg-card/80 backdrop-blur-md px-4 py-3 md:hidden">
+        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-border dark:border-border/50 bg-card/90 backdrop-blur-md px-4 py-3 md:hidden">
           <Link href="/" className="flex items-center gap-2 font-semibold">
             <Inbox className="h-4 w-4 text-primary" />
             <span>DropVault</span>
           </Link>
-          <Button type="button" variant="ghost" size="icon" onClick={() => setMobileOpen(!mobileOpen)}>
-            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-          </Button>
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+              title="Toggle theme"
+            >
+              {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </Button>
+            <Button type="button" variant="ghost" size="icon" onClick={() => setMobileOpen(!mobileOpen)}>
+              {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            </Button>
+          </div>
         </header>
 
         {mobileOpen && (
@@ -221,7 +232,7 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
           </div>
         )}
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto">{children}</main>
+        <main className="flex-1 px-3.5 py-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">{children}</main>
       </div>
 
       {/* Create Group Modal */}

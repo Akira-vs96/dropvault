@@ -205,18 +205,18 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Optional title..."
-            className="h-8 text-xs border-transparent bg-muted/45"
+            className="h-8 text-xs border-border/80 bg-muted/40 dark:border-transparent dark:bg-muted/45"
           />
           <Input
             value={tagsRaw}
             onChange={(e) => setTagsRaw(e.target.value)}
             placeholder="Tags (comma separated: work, ios, docs)"
-            className="h-8 text-xs border-transparent bg-muted/45"
+            className="h-8 text-xs border-border/80 bg-muted/40 dark:border-transparent dark:bg-muted/45"
           />
         </div>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/40 pt-3">
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/80 dark:border-border/40 pt-3">
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" variant="secondary" size="sm" onClick={open} disabled={submitting}>
             <FileUp className="h-3.5 w-3.5" />

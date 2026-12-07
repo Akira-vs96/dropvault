@@ -4,23 +4,23 @@
 
 @layer base {
   :root {
-    --background: 0 0% 98.5%;
+    --background: 240 6% 96.5%;
     --foreground: 240 10% 6%;
     --card: 0 0% 100%;
     --card-foreground: 240 10% 6%;
-    --primary: 239 84% 64%;
+    --primary: 239 84% 62%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 240 5% 95%;
+    --secondary: 240 5% 93%;
     --secondary-foreground: 240 6% 12%;
-    --muted: 240 5% 94.5%;
-    --muted-foreground: 240 4% 46%;
-    --accent: 240 5% 95%;
+    --muted: 240 5% 93%;
+    --muted-foreground: 240 4% 42%;
+    --accent: 240 5% 93%;
     --accent-foreground: 240 6% 12%;
     --destructive: 347 77% 50%;
     --destructive-foreground: 0 0% 100%;
-    --border: 240 6% 90%;
-    --input: 240 6% 90%;
-    --ring: 239 84% 64%;
+    --border: 240 6% 82%;
+    --input: 240 6% 80%;
+    --ring: 239 84% 62%;
     --radius: 0.75rem;
   }
 
@@ -39,8 +39,8 @@
     --accent-foreground: 0 0% 96%;
     --destructive: 347 77% 52%;
     --destructive-foreground: 0 0% 100%;
-    --border: 240 5% 13.5%;
-    --input: 240 5% 14%;
+    --border: 240 5% 14%;
+    --input: 240 5% 15%;
     --ring: 239 84% 67%;
   }
 }
@@ -49,16 +49,14 @@
   * {
     @apply border-border;
   }
+  html,
   body {
-    @apply bg-background text-foreground antialiased selection:bg-primary/20 selection:text-foreground;
+    @apply bg-background text-foreground antialiased overflow-x-hidden selection:bg-primary/20 selection:text-foreground;
   }
 }
 
 @layer components {
   .surface-card {
-    @apply rounded-2xl border border-border/60 bg-card shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_0_rgba(255,255,255,0.03)_inset,0_8px_24px_-12px_rgba(0,0,0,0.65)];
-  }
-  .surface-input {
-    @apply rounded-lg border border-transparent bg-muted/55 transition-all focus-within:border-primary/40 focus-within:bg-background focus-within:ring-2 focus-within:ring-primary/15;
+    @apply rounded-2xl border border-border dark:border-border/70 bg-card shadow-[0_1px_3px_rgba(15,23,42,0.06),0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-[0_1px_0_rgba(255,255,255,0.04)_inset,0_8px_24px_-12px_rgba(0,0,0,0.65)];
   }
 }

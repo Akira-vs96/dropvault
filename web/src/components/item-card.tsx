@@ -96,7 +96,7 @@ export function ItemCard({
   }
 
   return (
-    <div className="surface-card group flex flex-col justify-between p-4 transition-all hover:border-primary/30">
+    <div className="surface-card group flex min-w-0 flex-col justify-between p-4 transition-all hover:border-primary/40">
       <div>
         <div className="mb-2.5 flex items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -155,7 +155,7 @@ export function ItemCard({
         )}
 
         {item.type === "file" && (
-          <div className="flex items-center justify-between rounded-xl bg-muted/45 p-3">
+          <div className="flex items-center justify-between rounded-xl border border-border/70 dark:border-transparent bg-muted/50 p-3">
             <div className="flex min-w-0 items-center gap-2.5">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
                 <FileText className="h-4 w-4" />
@@ -184,7 +184,7 @@ export function ItemCard({
         )}
       </div>
 
-      <div className="mt-3 flex items-center justify-between border-t border-border/40 pt-2.5">
+      <div className="mt-3 flex items-center justify-between border-t border-border/80 dark:border-border/40 pt-2.5">
         <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
           <UserIcon className="h-3 w-3" />
           {item.guest_author_name ? `${item.guest_author_name} (Guest)` : item.author_name || "You"}
