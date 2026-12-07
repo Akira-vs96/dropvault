@@ -7,6 +7,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -64,6 +65,8 @@ class Group(Base):
     )
     visibility: Mapped[str] = mapped_column(Text, nullable=False, default="private", server_default="private")
     allow_save: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    allow_download: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    pin_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     invite_token: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
     default_invite_role: Mapped[str] = mapped_column(Text, nullable=False, default="editor", server_default="editor")
     public_token: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
@@ -135,6 +138,9 @@ class Item(Base):
     tags: Mapped[list[str]] = mapped_column(TagsType, nullable=False, default=list, server_default=text("'{}'"))
     is_pinned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     view_once: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    pin_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    max_views: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    view_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now()
@@ -229,3 +235,60 @@ class CollectionItem(Base):
         Index("ix_collection_items_coll_added", collection_id, added_at.desc()),
         Index("ix_collection_items_item_id", item_id),
     )
+
+
+class ItemReaction(Base):
+    __tablename__ = "item_reactions"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    item_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("items.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    emoji: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint("item_id", "user_id", "emoji", name="uq_item_reaction"),
+        Index("ix_item_reactions_item_id", item_id),
+    )
+
+
+class ItemComment(Base):
+    __tablename__ = "item_comments"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    item_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("items.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    guest_author_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now()
+    )
+
+    __table_args__ = (Index("ix_item_comments_item_created", item_id, created_at),)
+
+
+class PushSubscription(Base):
+    __tablename__ = "push_subscriptions"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    endpoint: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    p256dh: Mapped[str] = mapped_column(String(255), nullable=False)
+    auth: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now()
+    )
+
+    __table_args__ = (Index("ix_push_subscriptions_user_id", user_id),)

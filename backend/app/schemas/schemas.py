@@ -85,6 +85,8 @@ class ItemCreateRequest(BaseModel):
     tags: list[str] = Field(default_factory=list, max_length=20)
     is_pinned: bool = False
     view_once: bool = False
+    pin: str | None = Field(default=None, max_length=32)
+    max_views: int | None = Field(default=None, ge=1, le=100)
     expires_in_minutes: int | None = Field(default=None, ge=1, le=43200)
 
 
@@ -99,6 +101,8 @@ class GuestItemCreateRequest(BaseModel):
     file_size: int | None = None
     tags: list[str] = Field(default_factory=list, max_length=10)
     view_once: bool = False
+    pin: str | None = Field(default=None, max_length=32)
+    max_views: int | None = Field(default=None, ge=1, le=100)
     expires_in_minutes: int | None = Field(default=None, ge=1, le=43200)
 
 
@@ -113,6 +117,34 @@ class ItemUpdateRequest(BaseModel):
 
 class BulkDeleteRequest(BaseModel):
     item_ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
+
+
+class ReactionSummary(BaseModel):
+    emoji: str
+    count: int
+    reacted_by_me: bool = False
+
+
+class ReactionToggleRequest(BaseModel):
+    emoji: str = Field(min_length=1, max_length=16)
+
+
+class CommentCreateRequest(BaseModel):
+    body: str = Field(min_length=1, max_length=1000)
+    guest_author_name: str | None = Field(default="Guest", max_length=48)
+
+
+class CommentResponse(BaseModel):
+    id: uuid.UUID
+    item_id: uuid.UUID
+    author_name: str
+    body: str
+    can_delete: bool = False
+    created_at: datetime
+
+
+class RevealRequest(BaseModel):
+    pin: str | None = Field(default=None, max_length=32)
 
 
 class ItemResponse(BaseModel):
@@ -139,7 +171,13 @@ class ItemResponse(BaseModel):
     is_pinned: bool
     is_favorite: bool = False
     view_once: bool = False
+    has_pin: bool = False
+    max_views: int | None = None
+    view_count: int = 0
     can_save: bool = True
+    can_download: bool = True
+    reactions: list[ReactionSummary] = Field(default_factory=list)
+    comment_count: int = 0
     expires_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
@@ -154,6 +192,8 @@ class ItemRevealResponse(BaseModel):
     file_name: str | None = None
     file_mime: str | None = None
     burned: bool = True
+    remaining_views: int | None = None
+    can_download: bool = True
 
 
 # ---------- Groups ----------
@@ -167,6 +207,8 @@ class GroupCreateRequest(BaseModel):
     description: str | None = Field(default=None, max_length=300)
     visibility: GroupVisibility = "private"
     allow_save: bool = True
+    allow_download: bool = True
+    pin: str | None = Field(default=None, max_length=32)
     default_invite_role: InviteRole = "editor"
 
 
@@ -175,6 +217,9 @@ class GroupUpdateRequest(BaseModel):
     description: str | None = Field(default=None, max_length=300)
     visibility: GroupVisibility | None = None
     allow_save: bool | None = None
+    allow_download: bool | None = None
+    pin: str | None = Field(default=None, max_length=32)
+    clear_pin: bool = False
     default_invite_role: InviteRole | None = None
 
 
@@ -204,6 +249,8 @@ class GroupResponse(BaseModel):
     owner_id: uuid.UUID
     visibility: str
     allow_save: bool
+    allow_download: bool = True
+    has_pin: bool = False
     invite_token: str
     default_invite_role: str
     public_token: str
@@ -219,6 +266,8 @@ class PublicGroupResponse(BaseModel):
     name: str
     description: str | None
     visibility: str
+    allow_download: bool = True
+    has_pin: bool = False
     public_token: str
     items: list[ItemResponse]
 
@@ -240,3 +289,10 @@ class CollectionResponse(BaseModel):
     color: str
     item_count: int = 0
     created_at: datetime
+
+
+# ---------- Web Push ----------
+class PushSubscriptionRequest(BaseModel):
+    endpoint: str = Field(min_length=1, max_length=2000)
+    p256dh: str = Field(min_length=1, max_length=255)
+    auth: str = Field(min_length=1, max_length=255)

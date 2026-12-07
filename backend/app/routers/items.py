@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 import uuid
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query, status
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
@@ -15,7 +15,8 @@ from app.core.deps import (
     reveal_and_maybe_burn_item,
     serialize_items,
 )
-from app.models.models import GroupMember, Item, User
+from app.core.security import hash_password
+from app.models.models import Group, GroupMember, Item, User
 from app.schemas.schemas import (
     BulkDeleteRequest,
     DownloadUrlResponse,
@@ -25,8 +26,11 @@ from app.schemas.schemas import (
     ItemUpdateRequest,
     PresignUploadRequest,
     PresignUploadResponse,
+    RevealRequest,
 )
 from app.services.opengraph import fetch_opengraph
+from app.services.push import send_group_push_notification
+from app.services.realtime import realtime_hub
 from app.services.storage import (
     build_file_key,
     create_presigned_download_url,
@@ -86,6 +90,8 @@ async def list_items(
     scope: Literal["personal", "group", "all"] = Query(default="personal"),
     group_id: uuid.UUID | None = Query(default=None),
     type: Literal["text", "link", "file"] | None = Query(default=None),
+    media_kind: Literal["image", "video", "audio", "document", "protected"] | None = Query(default=None),
+    author_id: uuid.UUID | None = Query(default=None),
     tag: str | None = Query(default=None),
     q: str | None = Query(default=None),
     pinned: bool | None = Query(default=None),
@@ -115,6 +121,34 @@ async def list_items(
 
     if type:
         stmt = stmt.where(Item.type == type)
+    if author_id:
+        stmt = stmt.where(Item.owner_id == author_id)
+    if media_kind == "image":
+        stmt = stmt.where(Item.type == "file", Item.file_mime.ilike("image/%"))
+    elif media_kind == "video":
+        stmt = stmt.where(Item.type == "file", Item.file_mime.ilike("video/%"))
+    elif media_kind == "audio":
+        stmt = stmt.where(Item.type == "file", Item.file_mime.ilike("audio/%"))
+    elif media_kind == "document":
+        stmt = stmt.where(
+            Item.type == "file",
+            or_(
+                Item.file_mime.is_(None),
+                ~(
+                    Item.file_mime.ilike("image/%")
+                    | Item.file_mime.ilike("video/%")
+                    | Item.file_mime.ilike("audio/%")
+                ),
+            ),
+        )
+    elif media_kind == "protected":
+        stmt = stmt.where(
+            or_(
+                Item.view_once.is_(True),
+                Item.pin_hash.is_not(None),
+                Item.max_views.is_not(None),
+            )
+        )
     if pinned is not None:
         stmt = stmt.where(Item.is_pinned == pinned)
     if q and q.strip():
@@ -140,6 +174,17 @@ async def list_items(
     return await serialize_items(db, items, current_user.id)
 
 
+async def _publish_item_event(db: AsyncSession, item: Item, event_type: str, extra: dict | None = None) -> None:
+    data = {"item_id": str(item.id), "group_id": str(item.group_id) if item.group_id else None, **(extra or {})}
+    if item.group_id:
+        realtime_hub.publish(f"group:{item.group_id}", event_type, data)
+        grp = await db.get(Group, item.group_id)
+        if grp and grp.visibility != "private":
+            realtime_hub.publish(f"public:{grp.public_token}", event_type, data)
+    elif item.owner_id:
+        realtime_hub.publish(f"user:{item.owner_id}", event_type, data)
+
+
 @router.post("/items", response_model=ItemResponse, status_code=status.HTTP_201_CREATED)
 async def create_item(
     payload: ItemCreateRequest,
@@ -147,8 +192,9 @@ async def create_item(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    group_obj: Group | None = None
     if payload.group_id:
-        await require_group_member(db, payload.group_id, current_user.id, min_roles=("owner", "editor"))
+        group_obj, _ = await require_group_member(db, payload.group_id, current_user.id, min_roles=("owner", "editor"))
 
     if payload.type in ("text", "link") and not (payload.content and payload.content.strip()):
         raise HTTPException(status_code=400, detail="Content is required for text and link items")
@@ -161,6 +207,8 @@ async def create_item(
         if payload.expires_in_minutes
         else None
     )
+    pin_hash = hash_password(payload.pin.strip()) if payload.pin and payload.pin.strip() else None
+    max_views = 1 if payload.view_once else payload.max_views
 
     item = Item(
         owner_id=current_user.id,
@@ -175,6 +223,8 @@ async def create_item(
         tags=clean_tags,
         is_pinned=payload.is_pinned,
         view_once=payload.view_once,
+        pin_hash=pin_hash,
+        max_views=max_views,
         expires_at=expires_at,
     )
     db.add(item)
@@ -187,6 +237,26 @@ async def create_item(
 
     if item.type == "link" and item.content:
         background_tasks.add_task(_enrich_opengraph_bg, item.id, item.content)
+
+    author_display = current_user.display_name or current_user.username
+    await _publish_item_event(
+        db,
+        item,
+        "item_created",
+        {"author_id": str(current_user.id), "author_name": author_display, "title": item.title or item.file_name or item.type},
+    )
+
+    if group_obj:
+        preview_title = item.title or item.file_name or ("Ссылка" if item.type == "link" else "Новая заметка")
+        background_tasks.add_task(
+            send_group_push_notification,
+            group_obj.id,
+            group_obj.name,
+            current_user.id,
+            f"{author_display} добавил дроп",
+            preview_title,
+            f"/groups/{group_obj.id}",
+        )
 
     serialized = await serialize_items(db, [item], current_user.id)
     return serialized[0]
@@ -222,6 +292,7 @@ async def update_item(
 
     await db.commit()
     await db.refresh(item)
+    await _publish_item_event(db, item, "item_updated")
     serialized = await serialize_items(db, [item], current_user.id)
     return serialized[0]
 
@@ -235,16 +306,26 @@ async def bulk_delete_items(
     res = await db.execute(select(Item).where(Item.id.in_(payload.item_ids)))
     items = list(res.scalars().all())
     deleted = 0
+    events_to_emit: list[tuple[uuid.UUID | None, uuid.UUID | None, uuid.UUID]] = []
     for item in items:
         try:
             role = await ensure_can_access_item(db, item, current_user)
             if role == "viewer":
                 continue
+            events_to_emit.append((item.group_id, item.owner_id, item.id))
             await remove_item_with_storage(db, item)
             deleted += 1
         except HTTPException:
             continue
     await db.commit()
+    for g_id, o_id, i_id in events_to_emit:
+        if g_id:
+            realtime_hub.publish(f"group:{g_id}", "item_deleted", {"item_id": str(i_id)})
+            grp = await db.get(Group, g_id)
+            if grp and grp.visibility != "private":
+                realtime_hub.publish(f"public:{grp.public_token}", "item_deleted", {"item_id": str(i_id)})
+        elif o_id:
+            realtime_hub.publish(f"user:{o_id}", "item_deleted", {"item_id": str(i_id)})
     return {"deleted": deleted}
 
 
@@ -262,8 +343,16 @@ async def delete_item(
     if role == "viewer":
         raise HTTPException(status_code=403, detail="Viewers cannot delete items")
 
+    g_id, o_id, i_id = item.group_id, item.owner_id, item.id
     await remove_item_with_storage(db, item)
     await db.commit()
+    if g_id:
+        realtime_hub.publish(f"group:{g_id}", "item_deleted", {"item_id": str(i_id)})
+        grp = await db.get(Group, g_id)
+        if grp and grp.visibility != "private":
+            realtime_hub.publish(f"public:{grp.public_token}", "item_deleted", {"item_id": str(i_id)})
+    elif o_id:
+        realtime_hub.publish(f"user:{o_id}", "item_deleted", {"item_id": str(i_id)})
 
 
 @router.get("/items/{item_id}/download-url", response_model=DownloadUrlResponse)
@@ -277,10 +366,15 @@ async def get_download_url(
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
     await ensure_can_access_item(db, item, current_user)
-    if item.view_once:
-        raise HTTPException(status_code=403, detail="View-once items can only be opened via reveal")
+    if item.view_once or item.pin_hash or item.max_views is not None:
+        raise HTTPException(status_code=403, detail="Protected items can only be opened via reveal")
     if item.type != "file" or not item.file_key:
         raise HTTPException(status_code=400, detail="Item is not a downloadable file")
+
+    if not inline and item.group_id:
+        grp = await db.get(Group, item.group_id)
+        if grp and not grp.allow_download:
+            raise HTTPException(status_code=403, detail="Downloading files from this group is disabled by the owner")
 
     url = create_presigned_download_url(item.file_key, item.file_name, inline=inline)
     return DownloadUrlResponse(download_url=url, expires_in=settings.PRESIGNED_EXPIRE_SECONDS)
@@ -290,6 +384,7 @@ async def get_download_url(
 async def reveal_item(
     item_id: uuid.UUID,
     background_tasks: BackgroundTasks,
+    payload: RevealRequest | None = Body(default=None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -297,4 +392,14 @@ async def reveal_item(
     if not item:
         raise HTTPException(status_code=404, detail="Item not found or already burned")
     await ensure_can_access_item(db, item, current_user)
-    return await reveal_and_maybe_burn_item(db, item, background_tasks)
+    g_id, o_id, i_id = item.group_id, item.owner_id, item.id
+    resp = await reveal_and_maybe_burn_item(db, item, background_tasks, pin=payload.pin if payload else None)
+    if resp.burned:
+        if g_id:
+            realtime_hub.publish(f"group:{g_id}", "item_deleted", {"item_id": str(i_id)})
+            grp = await db.get(Group, g_id)
+            if grp and grp.visibility != "private":
+                realtime_hub.publish(f"public:{grp.public_token}", "item_deleted", {"item_id": str(i_id)})
+        elif o_id:
+            realtime_hub.publish(f"user:{o_id}", "item_deleted", {"item_id": str(i_id)})
+    return resp

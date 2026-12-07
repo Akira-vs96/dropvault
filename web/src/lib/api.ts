@@ -1,4 +1,16 @@
-import type { Collection, Group, GroupMember, GroupVisibility, Item, ItemRevealResponse, PublicGroup, TokenResponse, User } from "./types";
+import type {
+  Collection,
+  CommentItem,
+  Group,
+  GroupMember,
+  GroupVisibility,
+  Item,
+  ItemRevealResponse,
+  PublicGroup,
+  ReactionSummary,
+  TokenResponse,
+  User,
+} from "./types";
 
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_URL ||
@@ -110,7 +122,25 @@ export const api = {
     }),
   getDownloadUrl: (id: string, inline = false) =>
     apiFetch<{ download_url: string; expires_in: number }>(`/api/items/${id}/download-url?inline=${inline}`),
-  revealItem: (id: string) => apiFetch<ItemRevealResponse>(`/api/items/${id}/reveal`, { method: "POST" }),
+  revealItem: (id: string, pin?: string) =>
+    apiFetch<ItemRevealResponse>(`/api/items/${id}/reveal`, {
+      method: "POST",
+      body: JSON.stringify(pin ? { pin } : {}),
+    }),
+
+  toggleReaction: (itemId: string, emoji: string) =>
+    apiFetch<ReactionSummary[]>(`/api/items/${itemId}/reactions`, {
+      method: "POST",
+      body: JSON.stringify({ emoji }),
+    }),
+  listComments: (itemId: string) => apiFetch<CommentItem[]>(`/api/items/${itemId}/comments`),
+  addComment: (itemId: string, body: string) =>
+    apiFetch<CommentItem>(`/api/items/${itemId}/comments`, {
+      method: "POST",
+      body: JSON.stringify({ body }),
+    }),
+  deleteComment: (itemId: string, commentId: string) =>
+    apiFetch<void>(`/api/items/${itemId}/comments/${commentId}`, { method: "DELETE" }),
 
   listFavorites: () => apiFetch<Item[]>("/api/favorites"),
   addFavorite: (id: string) => apiFetch<unknown>(`/api/favorites/${id}`, { method: "POST" }),
@@ -118,10 +148,28 @@ export const api = {
 
   listGroups: () => apiFetch<Group[]>("/api/groups"),
   getGroup: (id: string) => apiFetch<Group>(`/api/groups/${id}`),
-  createGroup: (body: { name: string; description?: string; visibility: GroupVisibility; allow_save?: boolean; default_invite_role: "editor" | "viewer" }) =>
-    apiFetch<Group>("/api/groups", { method: "POST", body: JSON.stringify(body) }),
-  updateGroup: (id: string, body: Partial<{ name: string; description: string; visibility: GroupVisibility; allow_save: boolean; default_invite_role: "editor" | "viewer" }>) =>
-    apiFetch<Group>(`/api/groups/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  createGroup: (body: {
+    name: string;
+    description?: string;
+    visibility: GroupVisibility;
+    allow_save?: boolean;
+    allow_download?: boolean;
+    pin?: string;
+    default_invite_role: "editor" | "viewer";
+  }) => apiFetch<Group>("/api/groups", { method: "POST", body: JSON.stringify(body) }),
+  updateGroup: (
+    id: string,
+    body: Partial<{
+      name: string;
+      description: string;
+      visibility: GroupVisibility;
+      allow_save: boolean;
+      allow_download: boolean;
+      pin: string;
+      clear_pin: boolean;
+      default_invite_role: "editor" | "viewer";
+    }>
+  ) => apiFetch<Group>(`/api/groups/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteGroup: (id: string) => apiFetch<void>(`/api/groups/${id}`, { method: "DELETE" }),
   listMembers: (id: string) => apiFetch<GroupMember[]>(`/api/groups/${id}/members`),
   inviteMember: (id: string, body: { identifier: string; role: "editor" | "viewer" }) =>
@@ -151,26 +199,74 @@ export const api = {
     apiFetch<void>(`/api/collections/${collectionId}/items/${itemId}`, { method: "DELETE" }),
 
   // Unauthenticated Guest endpoints
-  getPublicGroup: (publicToken: string) =>
-    apiFetch<PublicGroup>(`/api/public/groups/${publicToken}`, {}, false),
-  guestPresignUpload: (publicToken: string, body: { file_name: string; file_mime: string; file_size: number }) =>
+  getPublicGroup: (publicToken: string, groupPin?: string) =>
+    apiFetch<PublicGroup>(
+      `/api/public/groups/${publicToken}`,
+      { headers: groupPin ? { "X-Group-Pin": groupPin } : undefined },
+      false
+    ),
+  guestPresignUpload: (
+    publicToken: string,
+    body: { file_name: string; file_mime: string; file_size: number },
+    groupPin?: string
+  ) =>
     apiFetch<{ upload_url: string; file_key: string; expires_in: number }>(
       `/api/public/groups/${publicToken}/presign-upload`,
-      { method: "POST", body: JSON.stringify(body) },
+      {
+        method: "POST",
+        headers: groupPin ? { "X-Group-Pin": groupPin } : undefined,
+        body: JSON.stringify(body),
+      },
       false
     ),
-  guestCreateItem: (publicToken: string, body: Record<string, unknown>) =>
-    apiFetch<Item>(`/api/public/groups/${publicToken}/items`, { method: "POST", body: JSON.stringify(body) }, false),
-  guestDownloadUrl: (publicToken: string, itemId: string, inline = false) =>
+  guestCreateItem: (publicToken: string, body: Record<string, unknown>, groupPin?: string) =>
+    apiFetch<Item>(
+      `/api/public/groups/${publicToken}/items`,
+      {
+        method: "POST",
+        headers: groupPin ? { "X-Group-Pin": groupPin } : undefined,
+        body: JSON.stringify(body),
+      },
+      false
+    ),
+  guestDownloadUrl: (publicToken: string, itemId: string, inline = false, groupPin?: string) =>
     apiFetch<{ download_url: string; expires_in: number }>(
       `/api/public/groups/${publicToken}/items/${itemId}/download-url?inline=${inline}`,
-      {},
+      { headers: groupPin ? { "X-Group-Pin": groupPin } : undefined },
       false
     ),
-  guestRevealItem: (publicToken: string, itemId: string) =>
+  guestRevealItem: (publicToken: string, itemId: string, pin?: string, groupPin?: string) =>
     apiFetch<ItemRevealResponse>(
       `/api/public/groups/${publicToken}/items/${itemId}/reveal`,
-      { method: "POST" },
+      {
+        method: "POST",
+        headers: groupPin ? { "X-Group-Pin": groupPin } : undefined,
+        body: JSON.stringify(pin ? { pin } : {}),
+      },
       false
     ),
+  guestListComments: (publicToken: string, itemId: string, groupPin?: string) =>
+    apiFetch<CommentItem[]>(
+      `/api/public/groups/${publicToken}/items/${itemId}/comments`,
+      { headers: groupPin ? { "X-Group-Pin": groupPin } : undefined },
+      false
+    ),
+  guestAddComment: (publicToken: string, itemId: string, body: string, guestAuthorName?: string, groupPin?: string) =>
+    apiFetch<CommentItem>(
+      `/api/public/groups/${publicToken}/items/${itemId}/comments`,
+      {
+        method: "POST",
+        headers: groupPin ? { "X-Group-Pin": groupPin } : undefined,
+        body: JSON.stringify({ body, guest_author_name: guestAuthorName || "Guest" }),
+      },
+      false
+    ),
+
+  // Push notifications
+  getVapidPublicKey: () =>
+    apiFetch<{ enabled: boolean; public_key: string | null }>("/api/push/vapid-public-key", {}, false),
+  subscribePush: (sub: { endpoint: string; p256dh: string; auth: string }) =>
+    apiFetch<{ status: string }>("/api/push/subscribe", { method: "POST", body: JSON.stringify(sub) }),
+  unsubscribePush: (endpoint: string) =>
+    apiFetch<void>(`/api/push/subscribe?endpoint=${encodeURIComponent(endpoint)}`, { method: "DELETE" }),
 };

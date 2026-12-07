@@ -3,15 +3,44 @@
 import * as React from "react";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckSquare, Copy, Eye, FolderLock, Loader2, Settings2, Share2, Trash2, UploadCloud } from "lucide-react";
+import {
+  CheckSquare,
+  Copy,
+  Eye,
+  FolderLock,
+  Loader2,
+  Lock,
+  QrCode,
+  Search,
+  Settings2,
+  Share2,
+  Trash2,
+  UploadCloud,
+  Wifi,
+} from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/app-shell";
 import { GroupSettingsModal } from "@/components/group-settings-modal";
 import { ItemCard } from "@/components/item-card";
+import { QrModal } from "@/components/qr-modal";
 import { QuickDropBox } from "@/components/quick-drop-box";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { api, getStoredTokens } from "@/lib/api";
+import { useRealtimeSync } from "@/lib/use-realtime";
+
+type GroupFilter = "all" | "text" | "link" | "image" | "video" | "audio" | "document" | "protected";
+const GROUP_FILTERS: Array<{ id: GroupFilter; label: string }> = [
+  { id: "all", label: "Все" },
+  { id: "text", label: "Текст" },
+  { id: "link", label: "Ссылки" },
+  { id: "image", label: "Фото" },
+  { id: "video", label: "Видео" },
+  { id: "audio", label: "ГС" },
+  { id: "document", label: "Документы" },
+  { id: "protected", label: "Защита" },
+];
 
 export function GroupClientPage() {
   const params = useParams<{ id: string }>();
@@ -21,8 +50,12 @@ export function GroupClientPage() {
   const router = useRouter();
   const qc = useQueryClient();
   const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const [qrOpen, setQrOpen] = React.useState(false);
   const [selectionMode, setSelectionMode] = React.useState(false);
   const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
+  const [mediaFilter, setMediaFilter] = React.useState<GroupFilter>("all");
+  const [authorFilter, setAuthorFilter] = React.useState<string>("");
+  const [query, setQuery] = React.useState("");
 
   React.useEffect(() => {
     if (!getStoredTokens().access) router.replace("/login");
@@ -41,9 +74,32 @@ export function GroupClientPage() {
     enabled: !!userQ.data && !!groupId && groupId !== "_",
   });
   const itemsQ = useQuery({
-    queryKey: ["group-items", groupId],
-    queryFn: () => api.listItems({ scope: "group", group_id: groupId }),
+    queryKey: ["items", "group-items", groupId, mediaFilter, authorFilter, query],
+    queryFn: () => {
+      const apiType = mediaFilter === "text" || mediaFilter === "link" ? mediaFilter : undefined;
+      const apiMedia =
+        mediaFilter === "image" ||
+        mediaFilter === "video" ||
+        mediaFilter === "audio" ||
+        mediaFilter === "document" ||
+        mediaFilter === "protected"
+          ? mediaFilter
+          : undefined;
+      return api.listItems({
+        scope: "group",
+        group_id: groupId,
+        type: apiType,
+        media_kind: apiMedia,
+        author_id: authorFilter || undefined,
+        q: query || undefined,
+      });
+    },
     enabled: !!userQ.data && !!groupId && groupId !== "_",
+  });
+
+  const liveConnected = useRealtimeSync({
+    groupId: groupId && groupId !== "_" ? groupId : null,
+    currentUserId: userQ.data?.id,
   });
 
   if (!userQ.data || groupQ.isLoading) {
@@ -70,11 +126,14 @@ export function GroupClientPage() {
 
   function refreshAll() {
     qc.invalidateQueries({ queryKey: ["group", groupId] });
-    qc.invalidateQueries({ queryKey: ["group-items", groupId] });
+    qc.invalidateQueries({ queryKey: ["items"] });
     qc.invalidateQueries({ queryKey: ["group-members", groupId] });
     qc.invalidateQueries({ queryKey: ["groups"] });
     qc.invalidateQueries({ queryKey: ["me"] });
   }
+
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const shareUrl = group.visibility !== "private" ? `${origin}/s/${group.public_token}` : `${origin}/join/${group.invite_token}`;
 
   async function copyGuestLink() {
     const url = `${window.location.origin}/s/${group.public_token}`;
@@ -103,6 +162,19 @@ export function GroupClientPage() {
                 <Badge variant="default">
                   <UploadCloud className="h-3 w-3" /> Public Drop (Guest Upload)
                 </Badge>
+              )}
+              {group.has_pin && (
+                <Badge variant="outline" className="border-amber-500/40 text-amber-500">
+                  <Lock className="h-3 w-3" /> PIN
+                </Badge>
+              )}
+              {liveConnected && (
+                <span
+                  title="Мгновенная синхронизация активна"
+                  className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-500"
+                >
+                  <Wifi className="h-3 w-3" /> Live
+                </span>
               )}
             </div>
             <p className="text-xs text-muted-foreground">
@@ -159,15 +231,23 @@ export function GroupClientPage() {
             )}
             <Button
               type="button"
+              variant="outline"
+              size="sm"
+              className="w-full sm:w-auto justify-center"
+              onClick={() => setQrOpen(true)}
+            >
+              <QrCode className="h-3.5 w-3.5 shrink-0" />
+              <span>QR-код</span>
+            </Button>
+            <Button
+              type="button"
               size="sm"
               className={`w-full sm:w-auto justify-center ${
-                group.visibility === "private" && (!canEdit || items.length === 0)
-                  ? "col-span-2"
-                  : group.visibility !== "private" && (!canEdit || items.length === 0)
-                    ? ""
-                    : canEdit && items.length > 0 && group.visibility !== "private"
-                      ? "col-span-2 sm:col-span-1"
-                      : ""
+                group.visibility !== "private" && (!canEdit || items.length === 0)
+                  ? "col-span-2 sm:col-span-1"
+                  : group.visibility === "private" && canEdit && items.length > 0
+                    ? "col-span-2 sm:col-span-1"
+                    : ""
               }`}
               onClick={() => setSettingsOpen(true)}
             >
@@ -184,6 +264,51 @@ export function GroupClientPage() {
             You have <strong>viewer</strong> access in this group. You can view, copy, download, and favorite items.
           </div>
         )}
+
+        {/* Search + Media Type Filter + Author Filter */}
+        <div className="space-y-2.5">
+          <div className="flex flex-col sm:flex-row gap-2">
+            <div className="relative flex-1">
+              <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Поиск в группе..."
+                className="pl-9 h-9 text-sm"
+              />
+            </div>
+            {(membersQ.data ?? []).length > 1 && (
+              <select
+                value={authorFilter}
+                onChange={(e) => setAuthorFilter(e.target.value)}
+                className="h-9 rounded-xl border border-input bg-card px-3 text-xs font-medium"
+              >
+                <option value="">Все авторы</option>
+                {(membersQ.data ?? []).map((m) => (
+                  <option key={m.user_id} value={m.user_id}>
+                    {m.display_name || m.username}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {GROUP_FILTERS.map((gf) => (
+              <button
+                key={gf.id}
+                type="button"
+                onClick={() => setMediaFilter(gf.id)}
+                className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                  mediaFilter === gf.id
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-secondary text-secondary-foreground hover:bg-accent"
+                }`}
+              >
+                {gf.label}
+              </button>
+            ))}
+          </div>
+        </div>
 
         {items.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-border p-12 text-center">
@@ -211,6 +336,14 @@ export function GroupClientPage() {
           </div>
         )}
       </div>
+
+      <QrModal
+        open={qrOpen}
+        onClose={() => setQrOpen(false)}
+        title={`QR-код: ${group.name}`}
+        url={shareUrl}
+        subtitle={group.visibility !== "private" ? "Публичная ссылка (без входа)" : "Ссылка-приглашение для участников"}
+      />
 
       {settingsOpen && (
         <GroupSettingsModal

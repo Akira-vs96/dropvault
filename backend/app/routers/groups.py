@@ -4,7 +4,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_group_member
-from app.core.security import generate_token
+from app.core.security import generate_token, hash_password
 from app.models.models import Group, GroupMember, Item, User
 from app.schemas.schemas import (
     GroupCreateRequest,
@@ -32,6 +32,8 @@ async def _serialize_group(db: AsyncSession, group: Group, my_role: str | None) 
         owner_id=group.owner_id,
         visibility=group.visibility,
         allow_save=group.allow_save,
+        allow_download=group.allow_download,
+        has_pin=bool(group.pin_hash),
         invite_token=group.invite_token,
         default_invite_role=group.default_invite_role,
         public_token=group.public_token,
@@ -67,12 +69,15 @@ async def create_group(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    pin_hash = hash_password(payload.pin.strip()) if payload.pin and payload.pin.strip() else None
     group = Group(
         name=payload.name.strip(),
         description=payload.description.strip() if payload.description else None,
         owner_id=current_user.id,
         visibility=payload.visibility,
         allow_save=payload.allow_save,
+        allow_download=payload.allow_download,
+        pin_hash=pin_hash,
         invite_token=generate_token(12),
         default_invite_role=payload.default_invite_role,
         public_token=generate_token(12),
@@ -112,6 +117,12 @@ async def update_group(
         group.visibility = payload.visibility
     if payload.allow_save is not None:
         group.allow_save = payload.allow_save
+    if payload.allow_download is not None:
+        group.allow_download = payload.allow_download
+    if payload.clear_pin:
+        group.pin_hash = None
+    elif payload.pin is not None and payload.pin.strip():
+        group.pin_hash = hash_password(payload.pin.strip())
     if payload.default_invite_role is not None:
         group.default_invite_role = payload.default_invite_role
 

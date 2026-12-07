@@ -115,7 +115,7 @@ async def list_collection_items(
     for it in res.scalars().all():
         try:
             await ensure_can_access_item(db, it, current_user)
-            if it.view_once:
+            if it.view_once or it.pin_hash or it.max_views is not None:
                 continue
             if it.group_id is not None:
                 grp = await db.get(Group, it.group_id)
@@ -140,8 +140,8 @@ async def add_item_to_collection(
         raise HTTPException(status_code=404, detail="Item not found")
     await ensure_can_access_item(db, item, current_user)
 
-    if item.view_once:
-        raise HTTPException(status_code=403, detail="View-once items cannot be saved to collections")
+    if item.view_once or item.pin_hash or item.max_views is not None:
+        raise HTTPException(status_code=403, detail="Protected items cannot be saved to collections")
     if item.group_id is not None:
         grp = await db.get(Group, item.group_id)
         if grp and not grp.allow_save:

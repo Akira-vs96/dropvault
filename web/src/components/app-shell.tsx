@@ -6,6 +6,8 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTheme } from "next-themes";
 import {
+  Bell,
+  BellOff,
   Eye,
   FolderHeart,
   FolderLock,
@@ -15,6 +17,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  Pencil,
   Plus,
   Star,
   Sun,
@@ -27,7 +30,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { InstallPwaButton } from "@/components/install-pwa-button";
 import { api, clearStoredTokens } from "@/lib/api";
-import type { Group, GroupVisibility, User } from "@/lib/types";
+import type { Collection, Group, GroupVisibility, User } from "@/lib/types";
 import { formatBytes } from "@/lib/utils";
 
 interface AppShellProps {
@@ -60,12 +63,52 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
   const [newDesc, setNewDesc] = React.useState("");
   const [newVis, setNewVis] = React.useState<GroupVisibility>("private");
   const [newAllowSave, setNewAllowSave] = React.useState(true);
+  const [newAllowDownload, setNewAllowDownload] = React.useState(true);
   const [creating, setCreating] = React.useState(false);
 
   const [collModalOpen, setCollModalOpen] = React.useState(false);
+  const [editingColl, setEditingColl] = React.useState<Collection | null>(null);
   const [collName, setCollName] = React.useState("");
   const [collColor, setCollColor] = React.useState(COLL_COLORS[0]);
   const [creatingColl, setCreatingColl] = React.useState(false);
+  const [notifEnabled, setNotifEnabled] = React.useState(false);
+
+  React.useEffect(() => {
+    if (typeof window !== "undefined" && "Notification" in window) {
+      setNotifEnabled(Notification.permission === "granted");
+    }
+  }, []);
+
+  async function toggleNotifications() {
+    if (typeof window === "undefined" || !("Notification" in window)) {
+      toast.error("Браузер не поддерживает уведомления");
+      return;
+    }
+    const perm = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+    if (perm !== "granted") {
+      toast.error("Разрешите уведомления в настройках браузера");
+      return;
+    }
+    setNotifEnabled(true);
+    try {
+      const vapid = await api.getVapidPublicKey();
+      if (vapid.enabled && vapid.public_key && "serviceWorker" in navigator && "PushManager" in window) {
+        const reg = await navigator.serviceWorker.ready;
+        const padding = "=".repeat((4 - (vapid.public_key.length % 4)) % 4);
+        const raw = window.atob((vapid.public_key + padding).replace(/-/g, "+").replace(/_/g, "/"));
+        const appKey = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) appKey[i] = raw.charCodeAt(i);
+        const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: appKey });
+        const j = sub.toJSON();
+        if (sub.endpoint && j.keys?.p256dh && j.keys?.auth) {
+          await api.subscribePush({ endpoint: sub.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth });
+        }
+      }
+    } catch {
+      // Fallback gracefully to live SSE browser notifications when VAPID push isn't configured
+    }
+    toast.success("Уведомления о новых дропах включены");
+  }
 
   const collectionsQ = useQuery({ queryKey: ["collections"], queryFn: api.listCollections });
   const collections = collectionsQ.data ?? [];
@@ -82,6 +125,7 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
         description: newDesc.trim() || undefined,
         visibility: newVis,
         allow_save: newAllowSave,
+        allow_download: newAllowDownload,
         default_invite_role: "editor",
       });
       toast.success(`Группа «${created.name}» создана`);
@@ -97,20 +141,29 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
     }
   }
 
-  async function handleCreateCollection(e: React.FormEvent) {
+  async function handleSaveCollection(e: React.FormEvent) {
     e.preventDefault();
     if (!collName.trim()) return;
     setCreatingColl(true);
     try {
-      const created = await api.createCollection({ name: collName.trim(), color: collColor });
-      toast.success(`Подборка «${created.name}» создана`);
-      setCollName("");
-      setCollModalOpen(false);
-      qc.invalidateQueries({ queryKey: ["collections"] });
-      router.push(`/?collection=${created.id}`);
-      setMobileOpen(false);
+      if (editingColl) {
+        const updated = await api.updateCollection(editingColl.id, { name: collName.trim(), color: collColor });
+        toast.success(`Подборка «${updated.name}» обновлена`);
+        setCollName("");
+        setEditingColl(null);
+        setCollModalOpen(false);
+        qc.invalidateQueries({ queryKey: ["collections"] });
+      } else {
+        const created = await api.createCollection({ name: collName.trim(), color: collColor });
+        toast.success(`Подборка «${created.name}» создана`);
+        setCollName("");
+        setCollModalOpen(false);
+        qc.invalidateQueries({ queryKey: ["collections"] });
+        router.push(`/?collection=${created.id}`);
+        setMobileOpen(false);
+      }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Не удалось создать подборку");
+      toast.error(err instanceof Error ? err.message : "Не удалось сохранить подборку");
     } finally {
       setCreatingColl(false);
     }
@@ -131,15 +184,26 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
             </div>
             <span className="text-base">DropVault</span>
           </Link>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-            title="Переключить тему"
-          >
-            {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </Button>
+          <div className="flex items-center gap-0.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={toggleNotifications}
+              title={notifEnabled ? "Уведомления включены" : "Включить уведомления"}
+            >
+              {notifEnabled ? <Bell className="h-4 w-4 text-primary" /> : <BellOff className="h-4 w-4" />}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+              title="Переключить тему"
+            >
+              {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </Button>
+          </div>
         </div>
 
         <nav className="space-y-1">
@@ -197,20 +261,37 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
               collections.map((c) => {
                 const active = activeCollection === c.id;
                 return (
-                  <Link
+                  <div
                     key={c.id}
-                    href={`/?collection=${c.id}`}
-                    onClick={() => setMobileOpen(false)}
-                    className={`flex items-center justify-between rounded-lg px-3 py-2 text-sm transition-colors ${
+                    className={`group flex items-center justify-between rounded-lg px-2 py-1.5 text-sm transition-colors ${
                       active ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:bg-accent/60"
                     }`}
                   >
-                    <span className="flex min-w-0 items-center gap-2 truncate">
+                    <Link
+                      href={`/?collection=${c.id}`}
+                      onClick={() => setMobileOpen(false)}
+                      className="flex min-w-0 flex-1 items-center gap-2 truncate px-1"
+                    >
                       <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: c.color }} />
                       <span className="truncate">{c.name}</span>
-                    </span>
-                    <span className="text-[11px] text-muted-foreground">{c.item_count}</span>
-                  </Link>
+                    </Link>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingColl(c);
+                          setCollName(c.name);
+                          setCollColor(c.color);
+                          setCollModalOpen(true);
+                        }}
+                        className="rounded p-1 opacity-70 hover:bg-background hover:opacity-100"
+                        title="Редактировать подборку"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                      <span className="text-[11px] text-muted-foreground min-w-[14px] text-right">{c.item_count}</span>
+                    </div>
+                  </div>
                 );
               })
             )}
@@ -309,6 +390,15 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
               type="button"
               variant="ghost"
               size="icon"
+              onClick={toggleNotifications}
+              title="Уведомления"
+            >
+              {notifEnabled ? <Bell className="h-4 w-4 text-primary" /> : <BellOff className="h-4 w-4" />}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
               onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
               title="Тема"
             >
@@ -393,6 +483,19 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
                   className="h-4 w-4 accent-primary"
                 />
               </label>
+
+              <label className="flex items-center justify-between rounded-xl border border-border p-3 cursor-pointer">
+                <div>
+                  <p className="text-xs font-medium">Разрешить скачивание файлов</p>
+                  <p className="text-[11px] text-muted-foreground">Если выключено — только просмотр внутри DropVault</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={newAllowDownload}
+                  onChange={(e) => setNewAllowDownload(e.target.checked)}
+                  className="h-4 w-4 accent-primary"
+                />
+              </label>
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
@@ -407,13 +510,24 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
         </div>
       )}
 
-      {/* Create Collection Modal */}
+      {/* Create / Edit Collection Modal */}
       {collModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <form onSubmit={handleCreateCollection} className="surface-card w-full max-w-sm space-y-4 p-6">
+          <form onSubmit={handleSaveCollection} className="surface-card w-full max-w-sm space-y-4 p-6">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold">Новая подборка</h2>
-              <Button type="button" variant="ghost" size="icon" onClick={() => setCollModalOpen(false)}>
+              <h2 className="text-base font-semibold">
+                {editingColl ? "Редактировать подборку" : "Новая подборка"}
+              </h2>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() => {
+                  setCollModalOpen(false);
+                  setEditingColl(null);
+                  setCollName("");
+                }}
+              >
                 <X className="h-4 w-4" />
               </Button>
             </div>
@@ -445,11 +559,19 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
               </div>
             </div>
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="ghost" onClick={() => setCollModalOpen(false)}>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => {
+                  setCollModalOpen(false);
+                  setEditingColl(null);
+                  setCollName("");
+                }}
+              >
                 Отмена
               </Button>
               <Button type="submit" disabled={creatingColl || !collName.trim()}>
-                {creatingColl ? "..." : "Создать"}
+                {creatingColl ? "..." : editingColl ? "Сохранить" : "Создать"}
               </Button>
             </div>
           </form>

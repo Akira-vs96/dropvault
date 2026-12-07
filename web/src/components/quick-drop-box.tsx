@@ -3,17 +3,22 @@
 import * as React from "react";
 import { useDropzone } from "react-dropzone";
 import {
+  ChevronDown,
   ClipboardPaste,
   Clock,
+  Eye,
   FileAudio,
   FileText,
   FileUp,
   Flame,
   Image as ImageIcon,
+  KeyRound,
   Link2,
   Loader2,
   Mic,
+  Minimize2,
   Send,
+  ShieldCheck,
   Square,
   X,
 } from "lucide-react";
@@ -21,11 +26,13 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
+import { compressImageFile } from "@/lib/compress-image";
 import { formatBytes, looksLikeUrl } from "@/lib/utils";
 
 interface QuickDropBoxProps {
   groupId?: string | null;
   publicToken?: string | null;
+  groupPin?: string | null;
   onDropped: () => void;
 }
 
@@ -43,13 +50,17 @@ const EXPIRATION_PILLS = [
   { label: "7д", title: "Удалить через 7 дней", value: "10080" },
 ];
 
-export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: QuickDropBoxProps) {
+export function QuickDropBox({ groupId = null, publicToken = null, groupPin = null, onDropped }: QuickDropBoxProps) {
   const [text, setText] = React.useState("");
   const [title, setTitle] = React.useState("");
   const [tagsRaw, setTagsRaw] = React.useState("");
   const [guestName, setGuestName] = React.useState("");
   const [expiresIn, setExpiresIn] = React.useState("");
   const [viewOnce, setViewOnce] = React.useState(false);
+  const [maxViews, setMaxViews] = React.useState<number | null>(null);
+  const [pin, setPin] = React.useState("");
+  const [compressImages, setCompressImages] = React.useState(true);
+  const [optionsOpen, setOptionsOpen] = React.useState(false);
   const [pendingFiles, setPendingFiles] = React.useState<StagedFile[]>([]);
   const [submitting, setSubmitting] = React.useState(false);
   const [uploadProgress, setUploadProgress] = React.useState<string | null>(null);
@@ -170,15 +181,25 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
 
       if (pendingFiles.length > 0) {
         for (const staged of pendingFiles) {
-          const file = staged.file;
+          let file = staged.file;
+          if (compressImages && file.type.startsWith("image/")) {
+            const compressed = await compressImageFile(file);
+            if (compressed.size < file.size) {
+              file = compressed;
+            }
+          }
           setUploadProgress(`Загрузка ${file.name}...`);
           const mime = file.type || "application/octet-stream";
           const presign = publicToken
-            ? await api.guestPresignUpload(publicToken, {
-                file_name: file.name,
-                file_mime: mime,
-                file_size: file.size,
-              })
+            ? await api.guestPresignUpload(
+                publicToken,
+                {
+                  file_name: file.name,
+                  file_mime: mime,
+                  file_size: file.size,
+                },
+                groupPin || undefined
+              )
             : await api.presignUpload({
                 file_name: file.name,
                 file_mime: mime,
@@ -198,19 +219,25 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
           }
 
           if (publicToken) {
-            await api.guestCreateItem(publicToken, {
-              type: "file",
-              title: title.trim() || file.name,
-              content: content || null,
-              file_key: presign.file_key,
-              file_name: file.name,
-              file_mime: mime,
-              file_size: file.size,
-              tags,
-              guest_author_name: guestName.trim() || "Guest",
-              view_once: viewOnce,
-              expires_in_minutes: expMins,
-            });
+            await api.guestCreateItem(
+              publicToken,
+              {
+                type: "file",
+                title: title.trim() || file.name,
+                content: content || null,
+                file_key: presign.file_key,
+                file_name: file.name,
+                file_mime: mime,
+                file_size: file.size,
+                tags,
+                guest_author_name: guestName.trim() || "Guest",
+                view_once: viewOnce,
+                pin: pin.trim() || undefined,
+                max_views: viewOnce ? undefined : maxViews ?? undefined,
+                expires_in_minutes: expMins,
+              },
+              groupPin || undefined
+            );
           } else {
             await api.createItem({
               type: "file",
@@ -223,6 +250,8 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
               file_size: file.size,
               tags,
               view_once: viewOnce,
+              pin: pin.trim() || undefined,
+              max_views: viewOnce ? undefined : maxViews ?? undefined,
               expires_in_minutes: expMins,
             });
           }
@@ -239,15 +268,21 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
       } else {
         const itemType = looksLikeUrl(content) ? "link" : "text";
         if (publicToken) {
-          await api.guestCreateItem(publicToken, {
-            type: itemType,
-            title: title.trim() || null,
-            content,
-            tags,
-            guest_author_name: guestName.trim() || "Guest",
-            view_once: viewOnce,
-            expires_in_minutes: expMins,
-          });
+          await api.guestCreateItem(
+            publicToken,
+            {
+              type: itemType,
+              title: title.trim() || null,
+              content,
+              tags,
+              guest_author_name: guestName.trim() || "Guest",
+              view_once: viewOnce,
+              pin: pin.trim() || undefined,
+              max_views: viewOnce ? undefined : maxViews ?? undefined,
+              expires_in_minutes: expMins,
+            },
+            groupPin || undefined
+          );
         } else {
           await api.createItem({
             type: itemType,
@@ -256,6 +291,8 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
             group_id: groupId,
             tags,
             view_once: viewOnce,
+            pin: pin.trim() || undefined,
+            max_views: viewOnce ? undefined : maxViews ?? undefined,
             expires_in_minutes: expMins,
           });
         }
@@ -266,6 +303,8 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
       setTitle("");
       setTagsRaw("");
       setViewOnce(false);
+      setMaxViews(null);
+      setPin("");
       onDropped();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to save drop");
@@ -431,20 +470,92 @@ export function QuickDropBox({ groupId = null, publicToken = null, onDropped }: 
             })}
           </div>
 
-          <button
-            type="button"
-            onClick={() => setViewOnce(!viewOnce)}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-all ${
-              viewOnce
-                ? "border-amber-500/60 bg-amber-500/15 text-amber-500"
-                : "border-border/80 dark:border-border/60 bg-muted/40 text-muted-foreground hover:text-foreground"
-            }`}
-            title="После первого просмотра запись удаляется (без скачивания)"
-          >
-            <Flame className="h-3.5 w-3.5" />
-            1 просмотр
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setViewOnce(!viewOnce);
+                if (!viewOnce) setMaxViews(null);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-all ${
+                viewOnce
+                  ? "border-amber-500/60 bg-amber-500/15 text-amber-500"
+                  : "border-border/80 dark:border-border/60 bg-muted/40 text-muted-foreground hover:text-foreground"
+              }`}
+              title="После первого просмотра запись удаляется (без скачивания)"
+            >
+              <Flame className="h-3.5 w-3.5" />
+              1 просмотр
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setOptionsOpen(!optionsOpen)}
+              className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-all ${
+                optionsOpen || pin.trim() || maxViews
+                  ? "border-primary/60 bg-primary/10 text-primary"
+                  : "border-border/80 dark:border-border/60 bg-muted/40 text-muted-foreground hover:text-foreground"
+              }`}
+              title="PIN-код, лимит просмотров, сжатие фото"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>Защита</span>
+              <ChevronDown className={`h-3 w-3 transition-transform ${optionsOpen ? "rotate-180" : ""}`} />
+            </button>
+          </div>
         </div>
+
+        {optionsOpen && (
+          <div className="rounded-xl border border-border/80 bg-muted/30 p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-muted-foreground flex items-center gap-1.5">
+                <Eye className="h-3.5 w-3.5" /> Лимит просмотров:
+              </span>
+              <div className="flex items-center gap-1">
+                {[null, 3, 5, 10].map((v) => (
+                  <button
+                    key={String(v)}
+                    type="button"
+                    disabled={viewOnce}
+                    onClick={() => setMaxViews(v)}
+                    className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
+                      !viewOnce && maxViews === v
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-background border border-border/60 text-muted-foreground hover:text-foreground disabled:opacity-40"
+                    }`}
+                  >
+                    {v === null ? "∞" : `${v}×`}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+              <div className="relative flex-1">
+                <KeyRound className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                <Input
+                  type="password"
+                  value={pin}
+                  onChange={(e) => setPin(e.target.value)}
+                  placeholder="PIN-код или пароль (необязательно)"
+                  className="h-8 pl-8 text-xs"
+                  maxLength={32}
+                />
+              </div>
+
+              <label className="flex items-center gap-1.5 rounded-lg border border-border/60 bg-background px-2.5 py-1.5 text-[11px] cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={compressImages}
+                  onChange={(e) => setCompressImages(e.target.checked)}
+                  className="accent-primary"
+                />
+                <Minimize2 className="h-3 w-3 text-primary" />
+                <span>Сжать фото</span>
+              </label>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="mt-3 flex flex-col gap-2 border-t border-border/80 dark:border-border/40 pt-3 sm:flex-row sm:items-center sm:justify-between">

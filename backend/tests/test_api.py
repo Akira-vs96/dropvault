@@ -215,3 +215,85 @@ async def test_full_dropvault_flows():
         assert r.status_code == 200
         r = await client.post(f"/api/collections/{coll_id}/items/{g_item_id}", headers=bob_headers)
         assert r.status_code == 403
+
+        # 11. allow_download=False, Item PIN + max_views=2, Group PIN, Reactions, Comments
+        r = await client.patch(
+            f"/api/groups/{grp_id}",
+            headers=alice_headers,
+            json={"allow_download": False, "pin": "4321"},
+        )
+        assert r.status_code == 200
+        assert r.json()["allow_download"] is False
+        assert r.json()["has_pin"] is True
+
+        # Public group now requires X-Group-Pin
+        r = await client.get(f"/api/public/groups/{pub_tok}")
+        assert r.status_code == 403 and r.json()["detail"] == "PIN_REQUIRED"
+        r = await client.get(f"/api/public/groups/{pub_tok}", headers={"X-Group-Pin": "9999"})
+        assert r.status_code == 403 and r.json()["detail"] == "INVALID_PIN"
+        r = await client.get(f"/api/public/groups/{pub_tok}", headers={"X-Group-Pin": "4321"})
+        assert r.status_code == 200 and r.json()["allow_download"] is False
+
+        # allow_download=False blocks attachment download-url, allows inline preview
+        r = await client.post(
+            "/api/items",
+            headers=alice_headers,
+            json={
+                "type": "file",
+                "scope": "group",
+                "group_id": grp_id,
+                "file_key": "groups/test/doc.pdf",
+                "file_name": "doc.pdf",
+                "file_mime": "application/pdf",
+                "file_size": 1024,
+            },
+        )
+        assert r.status_code == 201
+        g_file_id = r.json()["id"]
+        assert r.json()["can_download"] is False
+        r = await client.get(f"/api/items/{g_file_id}/download-url", headers=bob_headers)
+        assert r.status_code == 403
+        r = await client.get(f"/api/items/{g_file_id}/download-url?inline=true", headers=bob_headers)
+        assert r.status_code == 200
+
+        # Reactions toggle & Comments CRUD on g_item_id
+        r = await client.post(f"/api/items/{g_item_id}/reactions", headers=bob_headers, json={"emoji": "👍"})
+        assert r.status_code == 200 and r.json()[0]["count"] == 1 and r.json()[0]["reacted_by_me"] is True
+        r = await client.post(f"/api/items/{g_item_id}/comments", headers=bob_headers, json={"body": "Нужный файл!"})
+        assert r.status_code == 201
+        comment_id = r.json()["id"]
+        r = await client.get(f"/api/items/{g_item_id}/comments", headers=alice_headers)
+        assert r.status_code == 200 and len(r.json()) == 1
+        r = await client.delete(f"/api/items/{g_item_id}/comments/{comment_id}", headers=bob_headers)
+        assert r.status_code == 204
+
+        # Item with PIN & max_views=2
+        r = await client.post(
+            "/api/items",
+            headers=alice_headers,
+            json={"type": "text", "content": "LIMITED_SECRET", "pin": "7788", "max_views": 2},
+        )
+        assert r.status_code == 201
+        mv_id = r.json()["id"]
+        assert r.json()["has_pin"] is True
+        assert r.json()["content"] is None
+        assert r.json()["max_views"] == 2
+
+        r = await client.post(f"/api/items/{mv_id}/reveal", headers=alice_headers)
+        assert r.status_code == 403 and r.json()["detail"] == "PIN_REQUIRED"
+        r = await client.post(f"/api/items/{mv_id}/reveal", headers=alice_headers, json={"pin": "0000"})
+        assert r.status_code == 403 and r.json()["detail"] == "INVALID_PIN"
+
+        r = await client.post(f"/api/items/{mv_id}/reveal", headers=alice_headers, json={"pin": "7788"})
+        assert r.status_code == 200
+        assert r.json()["content"] == "LIMITED_SECRET"
+        assert r.json()["burned"] is False
+        assert r.json()["remaining_views"] == 1
+
+        r = await client.post(f"/api/items/{mv_id}/reveal", headers=alice_headers, json={"pin": "7788"})
+        assert r.status_code == 200
+        assert r.json()["burned"] is True
+        assert r.json()["remaining_views"] == 0
+
+        r = await client.post(f"/api/items/{mv_id}/reveal", headers=alice_headers, json={"pin": "7788"})
+        assert r.status_code == 404

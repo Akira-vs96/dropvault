@@ -4,6 +4,7 @@ import * as React from "react";
 import {
   Check,
   Clock,
+  Code2,
   Copy,
   Download,
   ExternalLink,
@@ -14,16 +15,23 @@ import {
   FolderMinus,
   FolderPlus,
   Globe,
+  KeyRound,
   Loader2,
+  Lock,
+  MessageSquare,
   Pencil,
   Pin,
   Plus,
+  QrCode,
+  Send,
+  SmilePlus,
   Star,
   Trash2,
   User as UserIcon,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { QrModal } from "@/components/qr-modal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,6 +43,8 @@ import { formatBytes, formatRelativeTime } from "@/lib/utils";
 interface ItemCardProps {
   item: Item;
   publicToken?: string | null;
+  groupPin?: string | null;
+  allowGuestComment?: boolean;
   canEdit?: boolean;
   showFavorite?: boolean;
   activeCollectionId?: string | null;
@@ -42,6 +52,25 @@ interface ItemCardProps {
   selected?: boolean;
   onToggleSelect?: (id: string) => void;
   onChanged: () => void;
+}
+
+const REACTION_CHOICES = ["👍", "❤️", "🔥", "✅", "👀", "😂"];
+
+function looksLikeCode(content: string): boolean {
+  if (content.includes("```")) return true;
+  const lines = content.split("\n");
+  if (lines.length < 2) return false;
+  return /(const |let |var |function |def |class |import |from |export |return |SELECT |CREATE |<\/?[a-z]+>|=>|\{\s*$)/i.test(
+    content
+  );
+}
+
+function getHostname(urlStr: string): string {
+  try {
+    return new URL(urlStr).hostname.replace(/^www\./, "");
+  } catch {
+    return urlStr;
+  }
 }
 
 function formatExpiryRemaining(expiresAt: string): string {
@@ -67,6 +96,8 @@ function isPreviewableMime(mime?: string | null): boolean {
 export function ItemCard({
   item,
   publicToken = null,
+  groupPin = null,
+  allowGuestComment = false,
   canEdit = true,
   showFavorite = true,
   activeCollectionId = null,
@@ -94,9 +125,29 @@ export function ItemCard({
     enabled: collPickerOpen && !publicToken,
   });
 
-  // Inline viewer / view-once reveal modal
+  // Inline viewer / PIN / max-views / view-once reveal modal
   const [previewData, setPreviewData] = React.useState<ItemRevealResponse | null>(null);
   const [loadingPreview, setLoadingPreview] = React.useState(false);
+  const [pinPromptOpen, setPinPromptOpen] = React.useState(false);
+  const [itemPin, setItemPin] = React.useState("");
+  const [pinError, setPinError] = React.useState("");
+
+  // QR Modal
+  const [qrOpen, setQrOpen] = React.useState(false);
+
+  // Reactions & Comments
+  const [emojiMenuOpen, setEmojiMenuOpen] = React.useState(false);
+  const [commentsOpen, setCommentsOpen] = React.useState(false);
+  const [commentBody, setCommentBody] = React.useState("");
+  const [postingComment, setPostingComment] = React.useState(false);
+  const commentsQ = useQuery({
+    queryKey: ["comments", item.id, publicToken, groupPin],
+    queryFn: () =>
+      publicToken
+        ? api.guestListComments(publicToken, item.id, groupPin || undefined)
+        : api.listComments(item.id),
+    enabled: commentsOpen,
+  });
 
   async function handleCopy() {
     const val = item.content || item.file_name || item.title || "";
@@ -110,7 +161,7 @@ export function ItemCard({
   async function handleDownload() {
     try {
       const res = publicToken
-        ? await api.guestDownloadUrl(publicToken, item.id, false)
+        ? await api.guestDownloadUrl(publicToken, item.id, false, groupPin || undefined)
         : await api.getDownloadUrl(item.id, false);
       if (res.download_url.includes("storage.local.dropvault")) {
         toast.info("Storage key ready (configure R2 keys for live file download)");
@@ -122,31 +173,83 @@ export function ItemCard({
     }
   }
 
-  async function handleOpenPreview() {
+  async function revealWithPin(pinVal?: string) {
     setLoadingPreview(true);
+    setPinError("");
     try {
       const revealed = publicToken
-        ? await api.guestRevealItem(publicToken, item.id)
-        : await api.revealItem(item.id);
+        ? await api.guestRevealItem(publicToken, item.id, pinVal, groupPin || undefined)
+        : await api.revealItem(item.id, pinVal);
+      setPinPromptOpen(false);
+      setItemPin("");
       if (revealed.view_url?.includes("storage.local.dropvault")) {
         toast.info("Файл доступен только при подключенном R2");
         return;
       }
       setPreviewData(revealed);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Запись уже удалена или недоступна");
-      onChanged();
+      const msg = err instanceof Error ? err.message : "";
+      if (msg === "PIN_REQUIRED") {
+        setPinPromptOpen(true);
+      } else if (msg === "INVALID_PIN") {
+        setPinPromptOpen(true);
+        setPinError("Неверный PIN-код");
+      } else {
+        toast.error(msg || "Запись уже удалена или недоступна");
+        setPinPromptOpen(false);
+        onChanged();
+      }
     } finally {
       setLoadingPreview(false);
     }
+  }
+
+  async function handleOpenPreview() {
+    if (item.has_pin && !itemPin) {
+      setPinError("");
+      setPinPromptOpen(true);
+      return;
+    }
+    await revealWithPin(itemPin || undefined);
   }
 
   function closePreview() {
     const wasBurned = previewData?.burned;
     setPreviewData(null);
     if (wasBurned) {
-      toast.info("Одноразовый дроп удалён после просмотра");
+      toast.info("Запись удалена после исчерпания лимита просмотров");
+    }
+    onChanged();
+  }
+
+  async function handleToggleReaction(emoji: string) {
+    if (publicToken) return;
+    setEmojiMenuOpen(false);
+    try {
+      await api.toggleReaction(item.id, emoji);
       onChanged();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Ошибка реакции");
+    }
+  }
+
+  async function handleAddComment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!commentBody.trim()) return;
+    setPostingComment(true);
+    try {
+      if (publicToken) {
+        await api.guestAddComment(publicToken, item.id, commentBody.trim(), "Guest", groupPin || undefined);
+      } else {
+        await api.addComment(item.id, commentBody.trim());
+      }
+      setCommentBody("");
+      qc.invalidateQueries({ queryKey: ["comments", item.id] });
+      onChanged();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Не удалось отправить комментарий");
+    } finally {
+      setPostingComment(false);
     }
   }
 
@@ -220,6 +323,9 @@ export function ItemCard({
   }
 
   const isAudio = item.file_mime?.startsWith("audio/");
+  const isProtected = Boolean(item.view_once || item.has_pin || item.max_views);
+  const canDownloadFile = item.can_download !== false && !isProtected;
+  const isCodeBlock = item.type === "text" && item.content ? looksLikeCode(item.content) : false;
 
   return (
     <>
@@ -241,11 +347,26 @@ export function ItemCard({
                 />
               )}
               <Badge variant={item.type === "link" ? "default" : item.type === "file" ? "success" : "secondary"}>
-                {isAudio ? "ГС / АУДИО" : item.type.toUpperCase()}
+                {isAudio ? "ГС / АУДИО" : isCodeBlock ? "КОД" : item.type.toUpperCase()}
               </Badge>
               {item.view_once && (
                 <Badge variant="warning">
                   <Flame className="h-3 w-3" /> 1 просмотр
+                </Badge>
+              )}
+              {!item.view_once && item.max_views && (
+                <Badge variant="warning">
+                  <Eye className="h-3 w-3" /> {item.view_count || 0}/{item.max_views}
+                </Badge>
+              )}
+              {item.has_pin && (
+                <Badge variant="outline" className="border-amber-500/40 text-amber-500">
+                  <Lock className="h-3 w-3" /> PIN
+                </Badge>
+              )}
+              {item.can_download === false && item.type === "file" && (
+                <Badge variant="outline" title="Скачивание запрещено владельцем группы">
+                  Без скачивания
                 </Badge>
               )}
               {item.is_pinned && (
@@ -263,20 +384,34 @@ export function ItemCard({
             <span className="text-xs text-muted-foreground shrink-0">{formatRelativeTime(item.created_at)}</span>
           </div>
 
-          {item.view_once ? (
+          {isProtected ? (
             <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-4 text-center space-y-2.5 my-1">
-              <Flame className="mx-auto h-6 w-6 text-amber-500" />
+              {item.has_pin ? (
+                <Lock className="mx-auto h-6 w-6 text-amber-500" />
+              ) : (
+                <Flame className="mx-auto h-6 w-6 text-amber-500" />
+              )}
               <div className="space-y-0.5">
                 <p className="text-xs font-semibold text-foreground">
-                  {item.title || "Секретный одноразовый дроп"}
+                  {item.title || (item.has_pin ? "Защищено PIN-кодом" : "Ограниченный доступ")}
                 </p>
                 <p className="text-[11px] text-muted-foreground">
-                  Можно открыть только 1 раз без скачивания — после просмотра удалится.
+                  {item.view_once
+                    ? "Одноразовый просмотр — удалится после открытия."
+                    : item.max_views
+                      ? `Осталось открытий: ${Math.max(0, item.max_views - (item.view_count || 0))} из ${item.max_views}`
+                      : "Требуется ввод PIN-кода для просмотра."}
                 </p>
               </div>
               <Button type="button" size="sm" onClick={handleOpenPreview} disabled={loadingPreview}>
-                {loadingPreview ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Eye className="h-3.5 w-3.5" />}
-                Открыть 1 раз
+                {loadingPreview ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : item.has_pin ? (
+                  <KeyRound className="h-3.5 w-3.5" />
+                ) : (
+                  <Eye className="h-3.5 w-3.5" />
+                )}
+                {item.has_pin ? "Ввести PIN и открыть" : "Открыть"}
               </Button>
             </div>
           ) : editing ? (
@@ -330,38 +465,60 @@ export function ItemCard({
               )}
 
               {item.type === "text" && item.content && (
-                <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/60 p-3 font-mono text-xs text-foreground/90">
-                  {item.content}
-                </pre>
+                <div className="relative rounded-xl border border-border/60 bg-muted/60 overflow-hidden">
+                  {isCodeBlock && (
+                    <div className="flex items-center justify-between border-b border-border/60 bg-background/50 px-3 py-1 text-[11px] text-muted-foreground">
+                      <span className="flex items-center gap-1 font-mono">
+                        <Code2 className="h-3 w-3 text-primary" /> code
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleCopy}
+                        className="inline-flex items-center gap-1 hover:text-foreground"
+                      >
+                        {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+                        {copied ? "Скопировано" : "Копировать"}
+                      </button>
+                    </div>
+                  )}
+                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-xs text-foreground/90">
+                    {item.content}
+                  </pre>
+                </div>
               )}
 
               {item.type === "link" && item.content && (
-                <div className="space-y-2">
+                <a
+                  href={item.content}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block rounded-xl border border-border/70 bg-muted/40 p-2.5 space-y-2 hover:border-primary/50 transition-colors"
+                >
                   {item.og_image && (
                     <img
                       src={item.og_image}
                       alt={item.og_title || "Link preview"}
-                      className="h-36 w-full rounded-lg border border-border object-cover"
+                      className="h-32 w-full rounded-lg border border-border object-cover"
                     />
                   )}
-                  {item.og_description && (
-                    <p className="line-clamp-2 text-xs text-muted-foreground">{item.og_description}</p>
-                  )}
-                  <a
-                    href={item.content}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex max-w-full items-center gap-1.5 truncate text-xs text-primary hover:underline"
-                  >
-                    {item.og_favicon ? (
-                      <img src={item.og_favicon} alt="" className="h-3.5 w-3.5 rounded-sm" />
-                    ) : (
-                      <Globe className="h-3.5 w-3.5 shrink-0" />
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                      <span className="flex items-center gap-1.5 truncate">
+                        {item.og_favicon ? (
+                          <img src={item.og_favicon} alt="" className="h-3.5 w-3.5 rounded-sm shrink-0" />
+                        ) : (
+                          <Globe className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span className="truncate font-medium">{getHostname(item.content)}</span>
+                      </span>
+                      <ExternalLink className="h-3 w-3 shrink-0 text-primary" />
+                    </div>
+                    {item.og_description && (
+                      <p className="line-clamp-2 text-xs text-muted-foreground">{item.og_description}</p>
                     )}
-                    <span className="truncate">{item.content}</span>
-                    <ExternalLink className="h-3 w-3 shrink-0" />
-                  </a>
-                </div>
+                    <p className="truncate text-xs text-primary">{item.content}</p>
+                  </div>
+                </a>
               )}
 
               {item.type === "file" && (
@@ -391,9 +548,11 @@ export function ItemCard({
                           {loadingPreview ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Eye className="h-3.5 w-3.5" />}
                         </Button>
                       )}
-                      <Button type="button" size="icon" variant="secondary" onClick={handleDownload} title="Скачать">
-                        <Download className="h-3.5 w-3.5" />
-                      </Button>
+                      {canDownloadFile && (
+                        <Button type="button" size="icon" variant="secondary" onClick={handleDownload} title="Скачать">
+                          <Download className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
                     </div>
                   </div>
                   {item.content && (
@@ -417,19 +576,81 @@ export function ItemCard({
           )}
         </div>
 
+        {/* Reactions Row (group or interactive) */}
+        {((item.reactions && item.reactions.length > 0) || !publicToken) && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 relative">
+            {(item.reactions ?? []).map((r) => (
+              <button
+                key={r.emoji}
+                type="button"
+                disabled={Boolean(publicToken)}
+                onClick={() => handleToggleReaction(r.emoji)}
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition-colors ${
+                  r.reacted_by_me
+                    ? "border-primary/60 bg-primary/15 text-primary font-medium"
+                    : "border-border/70 bg-muted/40 text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <span>{r.emoji}</span>
+                <span>{r.count}</span>
+              </button>
+            ))}
+            {!publicToken && (
+              <button
+                type="button"
+                onClick={() => setEmojiMenuOpen(!emojiMenuOpen)}
+                className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-dashed border-border/80 text-muted-foreground hover:border-primary/50 hover:text-foreground"
+                title="Поставить реакцию"
+              >
+                <SmilePlus className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {emojiMenuOpen && (
+              <div className="absolute bottom-7 left-0 z-20 flex items-center gap-1 rounded-xl border border-border bg-card p-1.5 shadow-lg">
+                {REACTION_CHOICES.map((em) => (
+                  <button
+                    key={em}
+                    type="button"
+                    onClick={() => handleToggleReaction(em)}
+                    className="rounded-lg px-1.5 py-1 text-sm hover:bg-accent"
+                  >
+                    {em}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="mt-3 flex items-center justify-between border-t border-border/80 dark:border-border/40 pt-2.5">
           <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground truncate">
             <UserIcon className="h-3 w-3 shrink-0" />
             {item.guest_author_name ? `${item.guest_author_name} (Guest)` : item.author_name || "You"}
           </span>
 
-          <div className="flex items-center gap-1">
-            {!item.view_once && item.type !== "file" && (
+          <div className="flex items-center gap-0.5">
+            {!isProtected && item.type === "link" && item.content && (
+              <Button type="button" variant="ghost" size="icon" onClick={() => setQrOpen(true)} title="QR-код ссылки">
+                <QrCode className="h-3.5 w-3.5" />
+              </Button>
+            )}
+            {!isProtected && item.type !== "file" && (
               <Button type="button" variant="ghost" size="icon" onClick={handleCopy} title="Копировать">
                 {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
               </Button>
             )}
-            {!item.view_once && showFavorite && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setCommentsOpen(!commentsOpen)}
+              title="Комментарии"
+              className={`h-8 px-2 gap-1 text-[11px] ${commentsOpen ? "bg-accent text-foreground" : "text-muted-foreground"}`}
+            >
+              <MessageSquare className="h-3.5 w-3.5" />
+              {(item.comment_count ?? 0) > 0 && <span>{item.comment_count}</span>}
+            </Button>
+            {!isProtected && showFavorite && (
               <Button
                 type="button"
                 variant="ghost"
@@ -440,7 +661,7 @@ export function ItemCard({
                 <Star className={`h-3.5 w-3.5 ${item.is_favorite ? "fill-amber-400 text-amber-400" : ""}`} />
               </Button>
             )}
-            {!publicToken && !item.view_once && item.can_save !== false && !activeCollectionId && (
+            {!publicToken && !isProtected && item.can_save !== false && !activeCollectionId && (
               <Button
                 type="button"
                 variant="ghost"
@@ -469,7 +690,7 @@ export function ItemCard({
             )}
             {canEdit && (
               <>
-                {!item.view_once && (
+                {!isProtected && (
                   <>
                     <Button type="button" variant="ghost" size="icon" onClick={() => setEditing(!editing)} title="Редактировать">
                       <Pencil className="h-3.5 w-3.5" />
@@ -494,6 +715,57 @@ export function ItemCard({
             )}
           </div>
         </div>
+
+        {/* Comments Drawer */}
+        {commentsOpen && (
+          <div className="mt-2.5 border-t border-border/60 pt-2.5 space-y-2">
+            {commentsQ.isLoading ? (
+              <p className="text-[11px] text-muted-foreground">Загрузка комментариев...</p>
+            ) : (commentsQ.data ?? []).length === 0 ? (
+              <p className="text-[11px] text-muted-foreground">Пока нет комментариев.</p>
+            ) : (
+              <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                {(commentsQ.data ?? []).map((c) => (
+                  <div key={c.id} className="flex items-start justify-between gap-2 rounded-lg bg-muted/40 px-2.5 py-1.5 text-xs">
+                    <div className="min-w-0">
+                      <span className="font-semibold text-[11px]">{c.author_name}: </span>
+                      <span className="break-words text-foreground/90">{c.body}</span>
+                    </div>
+                    {c.can_delete && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await api.deleteComment(item.id, c.id);
+                          qc.invalidateQueries({ queryKey: ["comments", item.id] });
+                          onChanged();
+                        }}
+                        className="text-muted-foreground hover:text-destructive shrink-0 pt-0.5"
+                        title="Удалить"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {(!publicToken || allowGuestComment) && (
+              <form onSubmit={handleAddComment} className="flex gap-1.5">
+                <Input
+                  value={commentBody}
+                  onChange={(e) => setCommentBody(e.target.value)}
+                  placeholder="Написать комментарий..."
+                  className="h-8 text-xs"
+                  maxLength={500}
+                />
+                <Button type="submit" size="icon" className="h-8 w-8 shrink-0" disabled={postingComment || !commentBody.trim()}>
+                  <Send className="h-3.5 w-3.5" />
+                </Button>
+              </form>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Save to Collection Modal */}
@@ -565,20 +837,69 @@ export function ItemCard({
         </div>
       )}
 
+      {/* PIN Unlock Modal for Protected Items */}
+      {pinPromptOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              revealWithPin(itemPin.trim());
+            }}
+            className="surface-card w-full max-w-xs p-5 space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold flex items-center gap-2">
+                <Lock className="h-4 w-4 text-amber-500" /> Введите PIN-код
+              </h3>
+              <Button type="button" variant="ghost" size="icon" onClick={() => setPinPromptOpen(false)}>
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+            <Input
+              type="password"
+              autoFocus
+              value={itemPin}
+              onChange={(e) => setItemPin(e.target.value)}
+              placeholder="PIN / пароль..."
+            />
+            {pinError && <p className="text-xs text-destructive">{pinError}</p>}
+            <Button type="submit" className="w-full" disabled={loadingPreview || !itemPin.trim()}>
+              {loadingPreview ? <Loader2 className="h-4 w-4 animate-spin" /> : "Открыть"}
+            </Button>
+          </form>
+        </div>
+      )}
+
+      {/* QR Code Modal for Links */}
+      {item.type === "link" && item.content && (
+        <QrModal
+          open={qrOpen}
+          onClose={() => setQrOpen(false)}
+          title={item.title || "QR-код ссылки"}
+          url={item.content}
+          subtitle="Отсканируйте на телефоне или другом устройстве"
+        />
+      )}
+
       {/* Inline Preview / Burn-After-Reading Modal */}
       {previewData && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
           onContextMenu={(e) => {
-            if (previewData.burned) e.preventDefault();
+            if (previewData.burned || previewData.can_download === false) e.preventDefault();
           }}
         >
           <div className="surface-card w-full max-w-2xl max-h-[90vh] overflow-y-auto p-5 space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
                 {previewData.burned && (
                   <Badge variant="warning">
-                    <Flame className="h-3 w-3" /> Одноразовый просмотр
+                    <Flame className="h-3 w-3" /> Удалено после закрытия
+                  </Badge>
+                )}
+                {!previewData.burned && previewData.remaining_views !== null && previewData.remaining_views !== undefined && (
+                  <Badge variant="outline">
+                    <Eye className="h-3 w-3" /> Осталось открытий: {previewData.remaining_views}
                   </Badge>
                 )}
                 <h3 className="truncate text-sm font-semibold">
@@ -605,7 +926,7 @@ export function ItemCard({
                   src={previewData.view_url}
                   controls
                   autoPlay
-                  controlsList={previewData.burned ? "nodownload" : undefined}
+                  controlsList={previewData.burned || previewData.can_download === false ? "nodownload" : undefined}
                   className="w-full"
                 />
               </div>
@@ -616,7 +937,7 @@ export function ItemCard({
                 src={previewData.view_url}
                 controls
                 autoPlay
-                controlsList={previewData.burned ? "nodownload" : undefined}
+                controlsList={previewData.burned || previewData.can_download === false ? "nodownload" : undefined}
                 className="max-h-[65vh] w-full rounded-xl bg-black"
               />
             )}

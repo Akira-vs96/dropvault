@@ -4,12 +4,15 @@ import * as React from "react";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Eye, Inbox, Loader2, Lock, UploadCloud } from "lucide-react";
+import { Eye, Inbox, KeyRound, Loader2, Lock, QrCode, UploadCloud, Wifi } from "lucide-react";
 import { ItemCard } from "@/components/item-card";
+import { QrModal } from "@/components/qr-modal";
 import { QuickDropBox } from "@/components/quick-drop-box";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
+import { useRealtimeSync } from "@/lib/use-realtime";
 
 export function PublicGroupClientPage() {
   const params = useParams<{ public_token: string }>();
@@ -18,18 +21,62 @@ export function PublicGroupClientPage() {
   const publicToken =
     segments[0] === "s" && segments[1] && segments[1] !== "_" ? segments[1] : params.public_token;
   const qc = useQueryClient();
+  const [groupPin, setGroupPin] = React.useState("");
+  const [submittedPin, setSubmittedPin] = React.useState("");
+  const [qrOpen, setQrOpen] = React.useState(false);
 
   const groupQ = useQuery({
-    queryKey: ["public-group", publicToken],
-    queryFn: () => api.getPublicGroup(publicToken),
+    queryKey: ["public-group", publicToken, submittedPin],
+    queryFn: () => api.getPublicGroup(publicToken, submittedPin || undefined),
     enabled: !!publicToken && publicToken !== "_",
     retry: false,
+  });
+
+  const liveConnected = useRealtimeSync({
+    publicToken: groupQ.data ? publicToken : null,
+    groupPin: submittedPin || null,
   });
 
   if (groupQ.isLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <Loader2 className="h-6 w-6 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  const errMsg = groupQ.error instanceof Error ? groupQ.error.message : "";
+  if (groupQ.isError && (errMsg === "PIN_REQUIRED" || errMsg === "INVALID_PIN")) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center p-4">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            setSubmittedPin(groupPin.trim());
+          }}
+          className="w-full max-w-sm space-y-4 rounded-2xl border border-border bg-card p-6 text-center shadow-xl"
+        >
+          <KeyRound className="mx-auto h-8 w-8 text-amber-500" />
+          <div>
+            <h1 className="text-lg font-semibold">Группа защищена PIN-кодом</h1>
+            <p className="text-xs text-muted-foreground mt-1">
+              Введите PIN-код, чтобы открыть материалы и отправлять файлы.
+            </p>
+          </div>
+          <Input
+            type="password"
+            autoFocus
+            value={groupPin}
+            onChange={(e) => setGroupPin(e.target.value)}
+            placeholder="Введите PIN..."
+          />
+          {errMsg === "INVALID_PIN" && (
+            <p className="text-xs text-destructive">Неверный PIN-код, попробуйте ещё раз.</p>
+          )}
+          <Button type="submit" className="w-full" disabled={!groupPin.trim()}>
+            Войти в группу
+          </Button>
+        </form>
       </div>
     );
   }
@@ -53,6 +100,7 @@ export function PublicGroupClientPage() {
 
   const group = groupQ.data;
   const canDrop = group.visibility === "public_drop";
+  const pageUrl = typeof window !== "undefined" ? window.location.href : "";
 
   return (
     <div className="min-h-screen bg-background">
@@ -66,6 +114,10 @@ export function PublicGroupClientPage() {
             <Badge variant="outline" className="hidden sm:inline-flex">Guest Access</Badge>
           </div>
           <div className="flex items-center gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setQrOpen(true)}>
+              <QrCode className="h-4 w-4" />
+              <span className="hidden sm:inline">QR</span>
+            </Button>
             <Link href="/login">
               <Button variant="ghost" size="sm">Sign in</Button>
             </Link>
@@ -89,6 +141,11 @@ export function PublicGroupClientPage() {
                 <Eye className="h-3 w-3" /> Public View (Read Only)
               </Badge>
             )}
+            {liveConnected && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-500">
+                <Wifi className="h-3 w-3" /> Live
+              </span>
+            )}
           </div>
           {group.description && <p className="text-xs text-muted-foreground">{group.description}</p>}
         </div>
@@ -96,6 +153,7 @@ export function PublicGroupClientPage() {
         {canDrop && (
           <QuickDropBox
             publicToken={publicToken}
+            groupPin={submittedPin || null}
             onDropped={() => qc.invalidateQueries({ queryKey: ["public-group", publicToken] })}
           />
         )}
@@ -116,6 +174,8 @@ export function PublicGroupClientPage() {
                 key={item.id}
                 item={item}
                 publicToken={publicToken}
+                groupPin={submittedPin || null}
+                allowGuestComment={canDrop}
                 canEdit={false}
                 showFavorite={false}
                 onChanged={() => qc.invalidateQueries({ queryKey: ["public-group", publicToken] })}
@@ -124,6 +184,14 @@ export function PublicGroupClientPage() {
           </div>
         )}
       </main>
+
+      <QrModal
+        open={qrOpen}
+        onClose={() => setQrOpen(false)}
+        title={`QR-код: ${group.name}`}
+        url={pageUrl}
+        subtitle="Быстрое открытие группы без регистрации"
+      />
     </div>
   );
 }

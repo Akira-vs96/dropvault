@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import get_settings
-from app.routers import auth, collections, favorites, groups, health, items, public
+from app.routers import auth, collections, favorites, groups, health, interactions, items, public, push, realtime
 
 settings = get_settings()
 
@@ -26,6 +26,9 @@ app.include_router(favorites.router)
 app.include_router(collections.router)
 app.include_router(groups.router)
 app.include_router(public.router)
+app.include_router(interactions.router)
+app.include_router(realtime.router)
+app.include_router(push.router)
 
 
 @app.get("/")

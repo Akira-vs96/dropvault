@@ -8,6 +8,22 @@
   "display": "standalone",
   "background_color": "#09090B",
   "theme_color": "#09090B",
+  "share_target": {
+    "action": "/share",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "files",
+          "accept": ["*/*"]
+        }
+      ]
+    }
+  },
   "icons": [
     {
       "src": "/icon-192.png?v=2",

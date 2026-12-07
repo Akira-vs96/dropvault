@@ -3,12 +3,12 @@ from datetime import datetime, timezone
 import uuid
 from fastapi import BackgroundTasks, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
-from app.core.security import decode_token
-from app.models.models import Favorite, Group, GroupMember, Item, User
-from app.schemas.schemas import ItemResponse, ItemRevealResponse
+from app.core.security import decode_token, verify_password
+from app.models.models import Favorite, Group, GroupMember, Item, ItemComment, ItemReaction, User
+from app.schemas.schemas import ItemResponse, ItemRevealResponse, ReactionSummary
 from app.services.storage import create_presigned_download_url, delete_object
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -74,13 +74,32 @@ async def serialize_items(
     if not items:
         return []
 
+    item_ids = [it.id for it in items]
     fav_ids: set[uuid.UUID] = set()
     if current_user_id:
-        item_ids = [it.id for it in items]
         fav_res = await db.execute(
             select(Favorite.item_id).where(Favorite.user_id == current_user_id, Favorite.item_id.in_(item_ids))
         )
         fav_ids = set(fav_res.scalars().all())
+
+    # Batch-fetch reactions & comment counts
+    react_res = await db.execute(
+        select(ItemReaction.item_id, ItemReaction.emoji, ItemReaction.user_id).where(
+            ItemReaction.item_id.in_(item_ids)
+        )
+    )
+    react_map: dict[uuid.UUID, dict[str, tuple[int, bool]]] = {}
+    for i_id, emoji, r_uid in react_res.all():
+        by_emoji = react_map.setdefault(i_id, {})
+        cnt, mine = by_emoji.get(emoji, (0, False))
+        by_emoji[emoji] = (cnt + 1, mine or (current_user_id is not None and r_uid == current_user_id))
+
+    comm_res = await db.execute(
+        select(ItemComment.item_id, func.count(ItemComment.id))
+        .where(ItemComment.item_id.in_(item_ids))
+        .group_by(ItemComment.item_id)
+    )
+    comment_counts: dict[uuid.UUID, int] = dict(comm_res.all())
 
     owner_ids = {it.owner_id for it in items if it.owner_id is not None}
     owners_map: dict[uuid.UUID, str] = {}
@@ -92,11 +111,15 @@ async def serialize_items(
     group_ids = {it.group_id for it in items if it.group_id is not None}
     groups_map: dict[uuid.UUID, str] = {}
     groups_allow_save: dict[uuid.UUID, bool] = {}
+    groups_allow_download: dict[uuid.UUID, bool] = {}
     if group_ids:
-        g_res = await db.execute(select(Group.id, Group.name, Group.allow_save).where(Group.id.in_(group_ids)))
-        for gid, gname, allow_save in g_res.all():
+        g_res = await db.execute(
+            select(Group.id, Group.name, Group.allow_save, Group.allow_download).where(Group.id.in_(group_ids))
+        )
+        for gid, gname, allow_save, allow_download in g_res.all():
             groups_map[gid] = gname
             groups_allow_save[gid] = allow_save
+            groups_allow_download[gid] = allow_download
 
     out: list[ItemResponse] = []
     for it in items:
@@ -106,9 +129,18 @@ async def serialize_items(
             else (it.guest_author_name or "Guest")
         )
         is_view_once = bool(it.view_once)
-        can_save = (not is_view_once) and (
+        has_pin = bool(it.pin_hash)
+        is_protected = is_view_once or has_pin or (it.max_views is not None)
+        can_save = (not is_protected) and (
             it.group_id is None or groups_allow_save.get(it.group_id, True)
         )
+        can_download = (not is_view_once) and (
+            it.group_id is None or groups_allow_download.get(it.group_id, True)
+        )
+        reactions_list = [
+            ReactionSummary(emoji=em, count=cnt, reacted_by_me=mine)
+            for em, (cnt, mine) in react_map.get(it.id, {}).items()
+        ]
         out.append(
             ItemResponse(
                 id=it.id,
@@ -119,10 +151,10 @@ async def serialize_items(
                 group_name=groups_map.get(it.group_id) if it.group_id else None,
                 type=it.type,
                 title=it.title,
-                content=None if is_view_once else it.content,
-                og_title=None if is_view_once else it.og_title,
-                og_description=None if is_view_once else it.og_description,
-                og_image=None if is_view_once else it.og_image,
+                content=None if is_protected else it.content,
+                og_title=None if is_protected else it.og_title,
+                og_description=None if is_protected else it.og_description,
+                og_image=None if is_protected else it.og_image,
                 og_favicon=it.og_favicon,
                 file_key=it.file_key,
                 file_name=it.file_name,
@@ -132,7 +164,13 @@ async def serialize_items(
                 is_pinned=it.is_pinned,
                 is_favorite=it.id in fav_ids,
                 view_once=is_view_once,
+                has_pin=has_pin,
+                max_views=it.max_views,
+                view_count=it.view_count,
                 can_save=can_save,
+                can_download=can_download,
+                reactions=reactions_list,
+                comment_count=comment_counts.get(it.id, 0),
                 expires_at=it.expires_at,
                 created_at=it.created_at,
                 updated_at=it.updated_at,
@@ -147,12 +185,34 @@ async def _delayed_delete_r2(file_key: str) -> None:
 
 
 async def reveal_and_maybe_burn_item(
-    db: AsyncSession, item: Item, background_tasks: BackgroundTasks
+    db: AsyncSession, item: Item, background_tasks: BackgroundTasks, pin: str | None = None
 ) -> ItemRevealResponse:
-    """Return full content / short-lived inline preview URL, burning view-once items."""
+    """Return full content / short-lived inline preview URL, enforcing PIN & max_views / view_once burn."""
+    if item.pin_hash:
+        if not pin:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="PIN_REQUIRED")
+        if not verify_password(pin, item.pin_hash):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="INVALID_PIN")
+
+    can_download = not bool(item.view_once)
+    if can_download and item.group_id:
+        grp = await db.get(Group, item.group_id)
+        if grp and not grp.allow_download:
+            can_download = False
+
+    item.view_count = (item.view_count or 0) + 1
+    should_burn = bool(item.view_once) or (
+        item.max_views is not None and item.view_count >= item.max_views
+    )
+    remaining_views = (
+        0
+        if item.view_once
+        else (max(0, item.max_views - item.view_count) if item.max_views is not None else None)
+    )
+
     view_url = None
     if item.type == "file" and item.file_key:
-        ttl = 90 if item.view_once else None
+        ttl = 90 if should_burn else None
         view_url = create_presigned_download_url(item.file_key, item.file_name, inline=True, expires_in=ttl)
 
     resp = ItemRevealResponse(
@@ -163,10 +223,12 @@ async def reveal_and_maybe_burn_item(
         view_url=view_url,
         file_name=item.file_name,
         file_mime=item.file_mime,
-        burned=bool(item.view_once),
+        burned=should_burn,
+        remaining_views=remaining_views,
+        can_download=can_download,
     )
 
-    if item.view_once:
+    if should_burn:
         if item.file_key:
             if item.file_size and item.owner_id:
                 owner = await db.get(User, item.owner_id)
@@ -174,6 +236,8 @@ async def reveal_and_maybe_burn_item(
                     owner.storage_used_bytes = max(0, owner.storage_used_bytes - item.file_size)
             background_tasks.add_task(_delayed_delete_r2, item.file_key)
         await db.delete(item)
+        await db.commit()
+    else:
         await db.commit()
 
     return resp

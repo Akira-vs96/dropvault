@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     GUEST_MAX_FILE_SIZE_BYTES: int = 26214400  # 25 MB
     DEFAULT_STORAGE_QUOTA_BYTES: int = 524288000  # 500 MB per user
 
+    VAPID_PUBLIC_KEY: str = ""
+    VAPID_PRIVATE_KEY: str = ""
+    VAPID_SUBJECT: str = "mailto:admin@dropvault.app"
+
     @property
     def cors_origins_list(self) -> list[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]

@@ -19,6 +19,21 @@ export interface TokenResponse {
   user: User;
 }
 
+export interface ReactionSummary {
+  emoji: string;
+  count: number;
+  reacted_by_me: boolean;
+}
+
+export interface CommentItem {
+  id: string;
+  item_id: string;
+  author_name: string;
+  body: string;
+  can_delete: boolean;
+  created_at: string;
+}
+
 export interface Item {
   id: string;
   owner_id: string | null;
@@ -41,7 +56,13 @@ export interface Item {
   is_pinned: boolean;
   is_favorite: boolean;
   view_once?: boolean;
+  has_pin?: boolean;
+  max_views?: number | null;
+  view_count?: number;
   can_save?: boolean;
+  can_download?: boolean;
+  reactions?: ReactionSummary[];
+  comment_count?: number;
   expires_at?: string | null;
   created_at: string;
   updated_at: string;
@@ -56,6 +77,8 @@ export interface ItemRevealResponse {
   file_name: string | null;
   file_mime: string | null;
   burned: boolean;
+  remaining_views?: number | null;
+  can_download?: boolean;
 }
 
 export interface Group {
@@ -65,6 +88,8 @@ export interface Group {
   owner_id: string;
   visibility: GroupVisibility;
   allow_save: boolean;
+  allow_download: boolean;
+  has_pin: boolean;
   invite_token: string;
   default_invite_role: "editor" | "viewer";
   public_token: string;
@@ -90,6 +115,8 @@ export interface PublicGroup {
   name: string;
   description: string | null;
   visibility: GroupVisibility;
+  allow_download: boolean;
+  has_pin: boolean;
   public_token: string;
   items: Item[];
 }

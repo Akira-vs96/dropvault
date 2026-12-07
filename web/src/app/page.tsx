@@ -4,7 +4,7 @@ import * as React from "react";
 import { Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckSquare, Loader2, Search, Star, Trash2 } from "lucide-react";
+import { CheckSquare, Loader2, Search, Star, Trash2, Wifi } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/app-shell";
 import { ItemCard } from "@/components/item-card";
@@ -12,7 +12,20 @@ import { QuickDropBox } from "@/components/quick-drop-box";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, getStoredTokens } from "@/lib/api";
-import type { ItemType } from "@/lib/types";
+import { useRealtimeSync } from "@/lib/use-realtime";
+
+type VaultFilter = "all" | "text" | "link" | "image" | "video" | "audio" | "document" | "protected";
+
+const FILTER_CHIPS: Array<{ id: VaultFilter; label: string }> = [
+  { id: "all", label: "Все" },
+  { id: "text", label: "Текст" },
+  { id: "link", label: "Ссылки" },
+  { id: "image", label: "Фото" },
+  { id: "video", label: "Видео" },
+  { id: "audio", label: "ГС" },
+  { id: "document", label: "Документы" },
+  { id: "protected", label: "Защита" },
+];
 
 function DashboardInner() {
   const router = useRouter();
@@ -22,7 +35,7 @@ function DashboardInner() {
   const tab = collectionId ? "collection" : searchParams.get("tab") === "favorites" ? "favorites" : "vault";
 
   const [query, setQuery] = React.useState("");
-  const [typeFilter, setTypeFilter] = React.useState<ItemType | "all">("all");
+  const [typeFilter, setTypeFilter] = React.useState<VaultFilter>("all");
   const [tagFilter, setTagFilter] = React.useState<string>("");
   const [selectionMode, setSelectionMode] = React.useState(false);
   const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
@@ -56,14 +69,26 @@ function DashboardInner() {
     queryFn: () => {
       if (tab === "collection" && collectionId) return api.listCollectionItems(collectionId);
       if (tab === "favorites") return api.listFavorites();
+      const apiType = typeFilter === "text" || typeFilter === "link" ? typeFilter : undefined;
+      const apiMedia =
+        typeFilter === "image" ||
+        typeFilter === "video" ||
+        typeFilter === "audio" ||
+        typeFilter === "document" ||
+        typeFilter === "protected"
+          ? typeFilter
+          : undefined;
       return api.listItems({
         scope: "personal",
-        type: typeFilter === "all" ? undefined : typeFilter,
+        type: apiType,
+        media_kind: apiMedia,
         tag: tagFilter || undefined,
         q: query || undefined,
       });
     },
   });
+
+  const liveConnected = useRealtimeSync({ currentUserId: userQ.data?.id });
 
   React.useEffect(() => {
     if (userQ.isError) {
@@ -117,6 +142,14 @@ function DashboardInner() {
               ) : (
                 "Личный Vault"
               )}
+              {liveConnected && (
+                <span
+                  title="Мгновенная синхронизация активна"
+                  className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-500"
+                >
+                  <Wifi className="h-3 w-3" /> Live
+                </span>
+              )}
             </h1>
             <p className="text-xs text-muted-foreground">
               {tab === "collection"
@@ -162,19 +195,19 @@ function DashboardInner() {
         {/* Filters & Bulk Delete */}
         {tab === "vault" && (
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              {(["all", "text", "link", "file"] as const).map((t) => (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {FILTER_CHIPS.map((fc) => (
                 <button
-                  key={t}
+                  key={fc.id}
                   type="button"
-                  onClick={() => setTypeFilter(t)}
+                  onClick={() => setTypeFilter(fc.id)}
                   className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-                    typeFilter === t
+                    typeFilter === fc.id
                       ? "bg-primary text-primary-foreground"
                       : "bg-secondary text-secondary-foreground hover:bg-accent"
                   }`}
                 >
-                  {t === "all" ? "Все" : t.toUpperCase()}
+                  {fc.label}
                 </button>
               ))}
               {allTags.map((tg) => (
