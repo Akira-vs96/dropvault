@@ -397,13 +397,14 @@ async def reveal_item(
         raise HTTPException(status_code=404, detail="Item not found or already burned")
     await ensure_can_access_item(db, item, current_user)
     g_id, o_id, i_id = item.group_id, item.owner_id, item.id
-    resp = await reveal_and_maybe_burn_item(db, item, background_tasks, pin=payload.pin if payload else None)
-    if resp.burned:
-        if g_id:
-            realtime_hub.publish(f"group:{g_id}", "item_deleted", {"item_id": str(i_id)})
-            grp = await db.get(Group, g_id)
-            if grp and grp.visibility != "private":
-                realtime_hub.publish(f"public:{grp.public_token}", "item_deleted", {"item_id": str(i_id)})
-        elif o_id:
-            realtime_hub.publish(f"user:{o_id}", "item_deleted", {"item_id": str(i_id)})
+    resp = await reveal_and_maybe_burn_item(
+        db,
+        item,
+        background_tasks,
+        pin=payload.pin if payload else None,
+        current_user_id=current_user.id,
+    )
+    # Only personal items are globally deleted on reveal; group items are burned per-viewer only.
+    if resp.burned and g_id is None and o_id:
+        realtime_hub.publish(f"user:{o_id}", "item_deleted", {"item_id": str(i_id)})
     return resp

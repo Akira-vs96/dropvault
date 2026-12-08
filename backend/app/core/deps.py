@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import AsyncSessionLocal, get_db
 from app.core.security import decode_token, verify_password
-from app.models.models import Favorite, Group, GroupMember, Item, ItemComment, ItemReaction, User
+from app.models.models import Favorite, Group, GroupMember, Item, ItemComment, ItemReaction, ItemView, User
 from app.schemas.schemas import ItemResponse, ItemRevealResponse, ReactionSummary
 from app.services.storage import create_presigned_download_url, delete_object
 
@@ -69,7 +69,10 @@ async def ensure_can_access_item(db: AsyncSession, item: Item, user: User) -> st
 
 
 async def serialize_items(
-    db: AsyncSession, items: list[Item], current_user_id: uuid.UUID | None = None
+    db: AsyncSession,
+    items: list[Item],
+    current_user_id: uuid.UUID | None = None,
+    guest_viewer_id: str | None = None,
 ) -> list[ItemResponse]:
     if not items:
         return []
@@ -81,6 +84,24 @@ async def serialize_items(
             select(Favorite.item_id).where(Favorite.user_id == current_user_id, Favorite.item_id.in_(item_ids))
         )
         fav_ids = set(fav_res.scalars().all())
+
+    # Batch-fetch per-viewer view counts for group items
+    my_views_map: dict[uuid.UUID, int] = {}
+    clean_guest_id = guest_viewer_id.strip()[:64] if guest_viewer_id and guest_viewer_id.strip() else None
+    if current_user_id:
+        v_res = await db.execute(
+            select(ItemView.item_id, ItemView.view_count).where(
+                ItemView.user_id == current_user_id, ItemView.item_id.in_(item_ids)
+            )
+        )
+        my_views_map = dict(v_res.all())
+    elif clean_guest_id:
+        v_res = await db.execute(
+            select(ItemView.item_id, ItemView.view_count).where(
+                ItemView.guest_viewer_id == clean_guest_id, ItemView.item_id.in_(item_ids)
+            )
+        )
+        my_views_map = dict(v_res.all())
 
     # Batch-fetch reactions & comment counts
     react_res = await db.execute(
@@ -123,18 +144,31 @@ async def serialize_items(
 
     out: list[ItemResponse] = []
     for it in items:
+        is_author = current_user_id is not None and it.owner_id == current_user_id
+        is_view_once = bool(it.view_once)
+        has_pin = bool(it.pin_hash)
+
+        # In groups, hide view-once / max-views items ONLY for viewers who already exhausted their views
+        if it.group_id is not None and not is_author:
+            viewer_views = my_views_map.get(it.id, 0)
+            if (is_view_once and viewer_views >= 1) or (
+                it.max_views is not None and viewer_views >= it.max_views
+            ):
+                continue
+            effective_view_count = viewer_views
+        else:
+            effective_view_count = it.view_count
+
         author_name = (
             owners_map.get(it.owner_id)
             if it.owner_id
             else (it.guest_author_name or "Guest")
         )
-        is_view_once = bool(it.view_once)
-        has_pin = bool(it.pin_hash)
         is_protected = is_view_once or has_pin or (it.max_views is not None)
-        can_save = (not is_protected) and (
+        can_save = (not is_protected or is_author) and (
             it.group_id is None or groups_allow_save.get(it.group_id, True)
         )
-        can_download = (not is_view_once) and (
+        can_download = (not is_view_once or is_author) and (
             it.group_id is None or groups_allow_download.get(it.group_id, True)
         )
         reactions_list = [
@@ -168,7 +202,8 @@ async def serialize_items(
                 view_once_after_audio=bool(it.view_once_after_audio) if is_view_once else False,
                 has_pin=has_pin,
                 max_views=it.max_views,
-                view_count=it.view_count,
+                view_count=effective_view_count,
+                is_author=is_author,
                 can_save=can_save,
                 can_download=can_download,
                 reactions=reactions_list,
@@ -187,22 +222,129 @@ async def _delayed_delete_r2(file_key: str, delay_seconds: int = 3600) -> None:
 
 
 async def reveal_and_maybe_burn_item(
-    db: AsyncSession, item: Item, background_tasks: BackgroundTasks, pin: str | None = None
+    db: AsyncSession,
+    item: Item,
+    background_tasks: BackgroundTasks,
+    pin: str | None = None,
+    current_user_id: uuid.UUID | None = None,
+    guest_viewer_id: str | None = None,
 ) -> ItemRevealResponse:
-    """Return full content / short-lived inline preview URL, enforcing PIN & max_views / view_once burn."""
+    """Return full content / inline preview URL, enforcing PIN & per-user view_once/max_views in groups."""
     if item.pin_hash:
         if not pin:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="PIN_REQUIRED")
         if not verify_password(pin, item.pin_hash):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="INVALID_PIN")
 
+    is_group_item = item.group_id is not None
+    is_author = is_group_item and current_user_id is not None and item.owner_id == current_user_id
+
     is_view_once = bool(item.view_once)
-    can_download = not is_view_once
+    can_download = (not is_view_once) or is_author
     if can_download and item.group_id:
         grp = await db.get(Group, item.group_id)
         if grp and not grp.allow_download:
             can_download = False
 
+    # Author of a group item can always re-view and manage it without burning
+    if is_author:
+        view_url = None
+        if item.type == "file" and item.file_key:
+            view_url = create_presigned_download_url(item.file_key, item.file_name, inline=True)
+        return ItemRevealResponse(
+            id=item.id,
+            type=item.type,
+            title=item.title,
+            content=item.content,
+            view_url=view_url,
+            file_name=item.file_name,
+            file_mime=item.file_mime,
+            burned=False,
+            view_once=False,
+            view_once_duration_sec=None,
+            view_once_after_audio=False,
+            remaining_views=None,
+            can_download=can_download,
+        )
+
+    # Group item viewed by another participant or guest -> track per-viewer, do NOT delete item for everyone
+    if is_group_item:
+        clean_guest_id = guest_viewer_id.strip()[:64] if guest_viewer_id and guest_viewer_id.strip() else None
+        iv: ItemView | None = None
+        if current_user_id is not None:
+            res = await db.execute(
+                select(ItemView).where(ItemView.item_id == item.id, ItemView.user_id == current_user_id)
+            )
+            iv = res.scalar_one_or_none()
+        elif clean_guest_id:
+            res = await db.execute(
+                select(ItemView).where(ItemView.item_id == item.id, ItemView.guest_viewer_id == clean_guest_id)
+            )
+            iv = res.scalar_one_or_none()
+
+        current_viewer_views = iv.view_count if iv else 0
+        if (is_view_once and current_viewer_views >= 1) or (
+            item.max_views is not None and current_viewer_views >= item.max_views
+        ):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found or already burned")
+
+        if current_user_id is not None or clean_guest_id:
+            if iv is None:
+                iv = ItemView(
+                    item_id=item.id,
+                    user_id=current_user_id,
+                    guest_viewer_id=None if current_user_id is not None else clean_guest_id,
+                    view_count=1,
+                    last_viewed_at=datetime.now(timezone.utc),
+                )
+                db.add(iv)
+            else:
+                iv.view_count += 1
+                iv.last_viewed_at = datetime.now(timezone.utc)
+            viewer_views_after = iv.view_count
+        else:
+            viewer_views_after = 1
+
+        item.view_count = (item.view_count or 0) + 1
+        should_burn_for_viewer = is_view_once or (
+            item.max_views is not None and viewer_views_after >= item.max_views
+        )
+        remaining_views = (
+            0
+            if is_view_once
+            else (max(0, item.max_views - viewer_views_after) if item.max_views is not None else None)
+        )
+
+        view_once_duration_sec = item.view_once_duration_sec if is_view_once else None
+        view_once_after_audio = bool(item.view_once_after_audio) if is_view_once else False
+
+        burn_media_ttl = 3600
+        if should_burn_for_viewer and is_view_once and view_once_duration_sec and not view_once_after_audio:
+            burn_media_ttl = max(300, view_once_duration_sec + 120)
+
+        view_url = None
+        if item.type == "file" and item.file_key:
+            ttl = burn_media_ttl if should_burn_for_viewer else None
+            view_url = create_presigned_download_url(item.file_key, item.file_name, inline=True, expires_in=ttl)
+
+        await db.commit()
+        return ItemRevealResponse(
+            id=item.id,
+            type=item.type,
+            title=item.title,
+            content=item.content,
+            view_url=view_url,
+            file_name=item.file_name,
+            file_mime=item.file_mime,
+            burned=should_burn_for_viewer,
+            view_once=is_view_once,
+            view_once_duration_sec=view_once_duration_sec,
+            view_once_after_audio=view_once_after_audio,
+            remaining_views=remaining_views,
+            can_download=can_download,
+        )
+
+    # Personal vault item (sole owner) -> burn & delete on reveal
     item.view_count = (item.view_count or 0) + 1
     should_burn = is_view_once or (
         item.max_views is not None and item.view_count >= item.max_views

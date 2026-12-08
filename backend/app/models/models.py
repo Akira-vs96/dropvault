@@ -154,6 +154,7 @@ class Item(Base):
     owner: Mapped["User | None"] = relationship(back_populates="items")
     group: Mapped["Group | None"] = relationship(back_populates="items")
     favorited_by: Mapped[list["Favorite"]] = relationship(back_populates="item", cascade="all, delete-orphan")
+    views: Mapped[list["ItemView"]] = relationship(back_populates="item", cascade="all, delete-orphan")
 
     __table_args__ = (
         CheckConstraint("type IN ('text', 'link', 'file')", name="ck_items_type"),
@@ -174,6 +175,31 @@ class Item(Base):
         ),
         Index("ix_items_tags_gin", tags, postgresql_using="gin"),
         Index("ix_items_expires_at", expires_at, postgresql_where=text("expires_at IS NOT NULL")),
+    )
+
+
+class ItemView(Base):
+    __tablename__ = "item_views"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    item_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("items.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True
+    )
+    guest_viewer_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    view_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    last_viewed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now()
+    )
+
+    item: Mapped["Item"] = relationship(back_populates="views")
+
+    __table_args__ = (
+        UniqueConstraint("item_id", "user_id", name="uq_item_views_item_user"),
+        UniqueConstraint("item_id", "guest_viewer_id", name="uq_item_views_item_guest"),
+        Index("ix_item_views_item_id", item_id),
     )
 
 

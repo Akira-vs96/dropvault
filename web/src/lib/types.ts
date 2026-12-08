@@ -61,6 +61,7 @@ export interface Item {
   has_pin?: boolean;
   max_views?: number | null;
   view_count?: number;
+  is_author?: boolean;
   can_save?: boolean;
   can_download?: boolean;
   reactions?: ReactionSummary[];

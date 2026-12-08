@@ -398,17 +398,19 @@ export function ItemCard({
                   {item.title || (item.has_pin ? "Защищено PIN-кодом" : "Ограниченный доступ")}
                 </p>
                 <p className="text-[11px] text-muted-foreground">
-                  {item.view_once
-                    ? item.view_once_after_audio
-                      ? item.view_once_duration_sec
-                        ? `Одноразовый просмотр — удалится через ${item.view_once_duration_sec} сек после окончания ГС (скриншоты заблокированы).`
-                        : "Одноразовый просмотр — удалится после полного прослушивания ГС (скриншоты заблокированы)."
-                      : item.view_once_duration_sec
-                        ? `Одноразовый просмотр — таймер ${item.view_once_duration_sec >= 60 ? `${item.view_once_duration_sec / 60} мин` : `${item.view_once_duration_sec} сек`} после открытия (скриншоты заблокированы).`
-                        : "Одноразовый просмотр — время просмотра не ограничено, удалится после закрытия (скриншоты заблокированы)."
-                    : item.max_views
-                      ? `Осталось открытий: ${Math.max(0, item.max_views - (item.view_count || 0))} из ${item.max_views}`
-                      : "Требуется ввод PIN-кода для просмотра."}
+                  {item.group_id && item.is_author
+                    ? `Вы автор — можете просматривать повторно и управлять записью (просмотров участниками: ${item.view_count || 0}). Для остальных — ${item.view_once ? "одноразовый просмотр" : "доступ по лимиту"}.`
+                    : item.view_once
+                      ? item.view_once_after_audio
+                        ? item.view_once_duration_sec
+                          ? `Одноразовый просмотр — удалится${item.group_id ? " для вас" : ""} через ${item.view_once_duration_sec} сек после окончания ГС (скриншоты заблокированы).`
+                          : `Одноразовый просмотр — удалится${item.group_id ? " для вас" : ""} после полного прослушивания ГС (скриншоты заблокированы).`
+                        : item.view_once_duration_sec
+                          ? `Одноразовый просмотр — таймер ${item.view_once_duration_sec >= 60 ? `${item.view_once_duration_sec / 60} мин` : `${item.view_once_duration_sec} сек`}${item.group_id ? " (удалится только для вас)" : ""} (скриншоты заблокированы).`
+                          : `Одноразовый просмотр — время просмотра не ограничено, удалится${item.group_id ? " для вас" : ""} после закрытия (скриншоты заблокированы).`
+                      : item.max_views
+                        ? `Осталось открытий: ${Math.max(0, item.max_views - (item.view_count || 0))} из ${item.max_views}`
+                        : "Требуется ввод PIN-кода для просмотра."}
                 </p>
               </div>
               <Button type="button" size="sm" onClick={handleOpenPreview} disabled={loadingPreview}>

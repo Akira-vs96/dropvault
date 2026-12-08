@@ -53,6 +53,7 @@ async def get_public_group(
     public_token: str,
     pin: str | None = Query(default=None),
     x_group_pin: str | None = Header(default=None),
+    x_viewer_id: str | None = Header(default=None),
     db: AsyncSession = Depends(get_db),
 ):
     await purge_expired_items(db)
@@ -66,7 +67,7 @@ async def get_public_group(
         .limit(100)
     )
     items = list(res.scalars().all())
-    serialized = await serialize_items(db, items, current_user_id=None)
+    serialized = await serialize_items(db, items, current_user_id=None, guest_viewer_id=x_viewer_id)
     return PublicGroupResponse(
         id=group.id,
         name=group.name,
@@ -210,6 +211,7 @@ async def guest_reveal_item(
     background_tasks: BackgroundTasks,
     payload: RevealRequest | None = Body(default=None),
     x_group_pin: str | None = Header(default=None),
+    x_viewer_id: str | None = Header(default=None),
     db: AsyncSession = Depends(get_db),
 ):
     group = await _get_public_group(db, public_token)
@@ -217,8 +219,12 @@ async def guest_reveal_item(
     item = await db.get(Item, item_id)
     if not item or item.group_id != group.id:
         raise HTTPException(status_code=404, detail="Item not found or already burned")
-    resp = await reveal_and_maybe_burn_item(db, item, background_tasks, pin=payload.pin if payload else None)
-    if resp.burned:
-        realtime_hub.publish(f"group:{group.id}", "item_deleted", {"item_id": str(item_id)})
-        realtime_hub.publish(f"public:{group.public_token}", "item_deleted", {"item_id": str(item_id)})
+    resp = await reveal_and_maybe_burn_item(
+        db,
+        item,
+        background_tasks,
+        pin=payload.pin if payload else None,
+        current_user_id=None,
+        guest_viewer_id=x_viewer_id,
+    )
     return resp

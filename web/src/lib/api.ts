@@ -21,6 +21,17 @@ export const API_BASE =
 const ACCESS_KEY = "dropvault_access_token";
 const REFRESH_KEY = "dropvault_refresh_token";
 export const RQ_CACHE_KEY = "dropvault_rq_cache_v1";
+const VIEWER_ID_KEY = "dropvault_viewer_id";
+
+function getGuestViewerId(): string | null {
+  if (typeof window === "undefined") return null;
+  let id = localStorage.getItem(VIEWER_ID_KEY);
+  if (!id) {
+    id = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `g_${Math.random().toString(36).slice(2)}_${Date.now()}`;
+    localStorage.setItem(VIEWER_ID_KEY, id);
+  }
+  return id;
+}
 
 export function getStoredTokens() {
   if (typeof window === "undefined") return { access: null, refresh: null };
@@ -209,12 +220,13 @@ export const api = {
     apiFetch<void>(`/api/collections/${collectionId}/items/${itemId}`, { method: "DELETE" }),
 
   // Unauthenticated Guest endpoints
-  getPublicGroup: (publicToken: string, groupPin?: string) =>
-    apiFetch<PublicGroup>(
-      `/api/public/groups/${publicToken}`,
-      { headers: groupPin ? { "X-Group-Pin": groupPin } : undefined },
-      false
-    ),
+  getPublicGroup: (publicToken: string, groupPin?: string) => {
+    const viewerId = getGuestViewerId();
+    const headers: Record<string, string> = {};
+    if (groupPin) headers["X-Group-Pin"] = groupPin;
+    if (viewerId) headers["X-Viewer-Id"] = viewerId;
+    return apiFetch<PublicGroup>(`/api/public/groups/${publicToken}`, { headers }, false);
+  },
   guestPresignUpload: (
     publicToken: string,
     body: { file_name: string; file_mime: string; file_size: number },
@@ -245,16 +257,21 @@ export const api = {
       { headers: groupPin ? { "X-Group-Pin": groupPin } : undefined },
       false
     ),
-  guestRevealItem: (publicToken: string, itemId: string, pin?: string, groupPin?: string) =>
-    apiFetch<ItemRevealResponse>(
+  guestRevealItem: (publicToken: string, itemId: string, pin?: string, groupPin?: string) => {
+    const viewerId = getGuestViewerId();
+    const headers: Record<string, string> = {};
+    if (groupPin) headers["X-Group-Pin"] = groupPin;
+    if (viewerId) headers["X-Viewer-Id"] = viewerId;
+    return apiFetch<ItemRevealResponse>(
       `/api/public/groups/${publicToken}/items/${itemId}/reveal`,
       {
         method: "POST",
-        headers: groupPin ? { "X-Group-Pin": groupPin } : undefined,
+        headers,
         body: JSON.stringify(pin ? { pin } : {}),
       },
       false
-    ),
+    );
+  },
   guestListComments: (publicToken: string, itemId: string, groupPin?: string) =>
     apiFetch<CommentItem[]>(
       `/api/public/groups/${publicToken}/items/${itemId}/comments`,

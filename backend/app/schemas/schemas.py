@@ -184,6 +184,7 @@ class ItemResponse(BaseModel):
     has_pin: bool = False
     max_views: int | None = None
     view_count: int = 0
+    is_author: bool = False
     can_save: bool = True
     can_download: bool = True
     reactions: list[ReactionSummary] = Field(default_factory=list)

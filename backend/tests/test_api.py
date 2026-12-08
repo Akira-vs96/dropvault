@@ -331,3 +331,82 @@ async def test_full_dropvault_flows():
 
         r = await client.post(f"/api/items/{mv_id}/reveal", headers=alice_headers, json={"pin": "7788"})
         assert r.status_code == 404
+
+        # 12. Per-user view_once in group: author keeps access, burned only for viewer who opened it
+        r = await client.post(
+            "/api/items",
+            headers=alice_headers,
+            json={
+                "type": "text",
+                "group_id": grp_id,
+                "title": "Group Secret",
+                "content": "FOR_EACH_ONCE",
+                "view_once": True,
+                "view_once_duration_sec": 30,
+            },
+        )
+        assert r.status_code == 201
+        g_vo_id = r.json()["id"]
+        assert r.json()["is_author"] is True
+
+        # Author (Alice) can view repeatedly without burning
+        for _ in range(2):
+            r = await client.post(f"/api/items/{g_vo_id}/reveal", headers=alice_headers)
+            assert r.status_code == 200
+            assert r.json()["content"] == "FOR_EACH_ONCE"
+            assert r.json()["burned"] is False
+
+        # Bob sees it, reveals once -> burned for Bob only
+        r = await client.get(f"/api/items?scope=group&group_id={grp_id}", headers=bob_headers)
+        assert any(it["id"] == g_vo_id and it["is_author"] is False for it in r.json())
+
+        r = await client.post(f"/api/items/{g_vo_id}/reveal", headers=bob_headers)
+        assert r.status_code == 200
+        assert r.json()["content"] == "FOR_EACH_ONCE"
+        assert r.json()["burned"] is True
+        assert r.json()["view_once_duration_sec"] == 30
+
+        # Bob's second reveal returns 404 and item is gone from Bob's feed
+        r = await client.post(f"/api/items/{g_vo_id}/reveal", headers=bob_headers)
+        assert r.status_code == 404
+        r = await client.get(f"/api/items?scope=group&group_id={grp_id}", headers=bob_headers)
+        assert all(it["id"] != g_vo_id for it in r.json())
+
+        # Alice (author) STILL sees it, can reveal it, and can delete it for everyone
+        r = await client.get(f"/api/items?scope=group&group_id={grp_id}", headers=alice_headers)
+        assert any(it["id"] == g_vo_id and it["view_count"] >= 1 for it in r.json())
+        r = await client.post(f"/api/items/{g_vo_id}/reveal", headers=alice_headers)
+        assert r.status_code == 200
+
+        # Public group guest per-viewer tracking via X-Viewer-Id
+        r = await client.patch(f"/api/groups/{grp_id}", headers=alice_headers, json={"visibility": "public_view"})
+        assert r.status_code == 200
+        pub_token = r.json()["public_token"]
+
+        r = await client.post(
+            f"/api/public/groups/{pub_token}/items/{g_vo_id}/reveal",
+            headers={"X-Group-Pin": "4321", "X-Viewer-Id": "guest-alpha"},
+        )
+        assert r.status_code == 200 and r.json()["burned"] is True
+
+        r = await client.post(
+            f"/api/public/groups/{pub_token}/items/{g_vo_id}/reveal",
+            headers={"X-Group-Pin": "4321", "X-Viewer-Id": "guest-alpha"},
+        )
+        assert r.status_code == 404
+
+        # Another guest (guest-beta) can still see and open it once
+        r = await client.get(
+            f"/api/public/groups/{pub_token}",
+            headers={"X-Group-Pin": "4321", "X-Viewer-Id": "guest-beta"},
+        )
+        assert any(it["id"] == g_vo_id for it in r.json()["items"])
+        r = await client.post(
+            f"/api/public/groups/{pub_token}/items/{g_vo_id}/reveal",
+            headers={"X-Group-Pin": "4321", "X-Viewer-Id": "guest-beta"},
+        )
+        assert r.status_code == 200 and r.json()["burned"] is True
+
+        # Author deletes it for everyone
+        r = await client.delete(f"/api/items/{g_vo_id}", headers=alice_headers)
+        assert r.status_code == 204
