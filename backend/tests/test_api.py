@@ -187,6 +187,8 @@ async def test_full_dropvault_flows():
         r = await client.get("/api/items?scope=personal", headers=alice_headers)
         vo_row = next(it for it in r.json() if it["id"] == vo_id)
         assert vo_row["view_once"] is True
+        assert vo_row["view_once_duration_sec"] is None
+        assert vo_row["view_once_after_audio"] is False
         assert vo_row["content"] is None
 
         # First reveal returns secret and burns
@@ -194,10 +196,42 @@ async def test_full_dropvault_flows():
         assert r.status_code == 200
         assert r.json()["content"] == "SECRET_999"
         assert r.json()["burned"] is True
+        assert r.json()["view_once"] is True
+        assert r.json()["view_once_duration_sec"] is None
+        assert r.json()["view_once_after_audio"] is False
 
         # Second reveal returns 404
         r = await client.post(f"/api/items/{vo_id}/reveal", headers=alice_headers)
         assert r.status_code == 404
+
+        # 9b. Timed view-once (15s) & after-audio view-once & max 180s validation
+        r = await client.post("/api/items", headers=alice_headers, json={
+            "type": "text",
+            "title": "Bad timer",
+            "content": "too long",
+            "view_once": True,
+            "view_once_duration_sec": 181,
+        })
+        assert r.status_code == 422
+
+        r = await client.post("/api/items", headers=alice_headers, json={
+            "type": "text",
+            "title": "Timed 15s",
+            "content": "TIMED_SECRET",
+            "view_once": True,
+            "view_once_duration_sec": 15,
+            "view_once_after_audio": True,
+        })
+        assert r.status_code == 201
+        vo_timed_id = r.json()["id"]
+        assert r.json()["view_once_duration_sec"] == 15
+        assert r.json()["view_once_after_audio"] is True
+
+        r = await client.post(f"/api/items/{vo_timed_id}/reveal", headers=alice_headers)
+        assert r.status_code == 200
+        assert r.json()["view_once"] is True
+        assert r.json()["view_once_duration_sec"] == 15
+        assert r.json()["view_once_after_audio"] is True
 
         # 10. Named Collections & group allow_save permission
         r = await client.post("/api/collections", headers=bob_headers, json={"name": "Экзамены", "color": "#10B981"})

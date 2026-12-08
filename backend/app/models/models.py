@@ -138,6 +138,8 @@ class Item(Base):
     tags: Mapped[list[str]] = mapped_column(TagsType, nullable=False, default=list, server_default=text("'{}'"))
     is_pinned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     view_once: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    view_once_duration_sec: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    view_once_after_audio: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     pin_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     max_views: Mapped[int | None] = mapped_column(Integer, nullable=True)
     view_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")

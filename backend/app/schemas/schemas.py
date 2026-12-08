@@ -85,6 +85,10 @@ class ItemCreateRequest(BaseModel):
     tags: list[str] = Field(default_factory=list, max_length=20)
     is_pinned: bool = False
     view_once: bool = False
+    view_once_duration_sec: int | None = None
+    view_once_after_audio: bool = False
+    view_once_duration_sec: int | None = Field(default=None, ge=1, le=180)
+    view_once_after_audio: bool = False
     pin: str | None = Field(default=None, max_length=32)
     max_views: int | None = Field(default=None, ge=1, le=100)
     expires_in_minutes: int | None = Field(default=None, ge=1, le=43200)
@@ -101,6 +105,10 @@ class GuestItemCreateRequest(BaseModel):
     file_size: int | None = None
     tags: list[str] = Field(default_factory=list, max_length=10)
     view_once: bool = False
+    view_once_duration_sec: int | None = None
+    view_once_after_audio: bool = False
+    view_once_duration_sec: int | None = Field(default=None, ge=1, le=180)
+    view_once_after_audio: bool = False
     pin: str | None = Field(default=None, max_length=32)
     max_views: int | None = Field(default=None, ge=1, le=100)
     expires_in_minutes: int | None = Field(default=None, ge=1, le=43200)
@@ -171,6 +179,8 @@ class ItemResponse(BaseModel):
     is_pinned: bool
     is_favorite: bool = False
     view_once: bool = False
+    view_once_duration_sec: int | None = None
+    view_once_after_audio: bool = False
     has_pin: bool = False
     max_views: int | None = None
     view_count: int = 0
@@ -192,6 +202,9 @@ class ItemRevealResponse(BaseModel):
     file_name: str | None = None
     file_mime: str | None = None
     burned: bool = True
+    view_once: bool = False
+    view_once_duration_sec: int | None = None
+    view_once_after_audio: bool = False
     remaining_views: int | None = None
     can_download: bool = True
 

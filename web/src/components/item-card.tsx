@@ -32,12 +32,13 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { QrModal } from "@/components/qr-modal";
+import { useProtectedPreview } from "@/components/protected-preview-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { Item, ItemRevealResponse } from "@/lib/types";
+import type { Item } from "@/lib/types";
 import { formatBytes, formatRelativeTime } from "@/lib/utils";
 
 interface ItemCardProps {
@@ -126,7 +127,7 @@ export function ItemCard({
   });
 
   // Inline viewer / PIN / max-views / view-once reveal modal
-  const [previewData, setPreviewData] = React.useState<ItemRevealResponse | null>(null);
+  const { openPreview } = useProtectedPreview();
   const [loadingPreview, setLoadingPreview] = React.useState(false);
   const [pinPromptOpen, setPinPromptOpen] = React.useState(false);
   const [itemPin, setItemPin] = React.useState("");
@@ -186,7 +187,10 @@ export function ItemCard({
         toast.info("Файл доступен только при подключенном R2");
         return;
       }
-      setPreviewData(revealed);
+      openPreview(revealed, {
+        viewerLabel: item.author_name || "DropVault",
+        onClosed: onChanged,
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "";
       if (msg === "PIN_REQUIRED") {
@@ -211,15 +215,6 @@ export function ItemCard({
       return;
     }
     await revealWithPin(itemPin || undefined);
-  }
-
-  function closePreview() {
-    const wasBurned = previewData?.burned;
-    setPreviewData(null);
-    if (wasBurned) {
-      toast.info("Запись удалена после исчерпания лимита просмотров");
-    }
-    onChanged();
   }
 
   async function handleToggleReaction(emoji: string) {
@@ -352,6 +347,13 @@ export function ItemCard({
               {item.view_once && (
                 <Badge variant="warning">
                   <Flame className="h-3 w-3" /> 1 просмотр
+                  {item.view_once_after_audio
+                    ? item.view_once_duration_sec
+                      ? ` · После ГС (${item.view_once_duration_sec}с)`
+                      : " · После ГС"
+                    : item.view_once_duration_sec
+                      ? ` · ${item.view_once_duration_sec >= 60 ? `${item.view_once_duration_sec / 60}м` : `${item.view_once_duration_sec}с`}`
+                      : " · ∞"}
                 </Badge>
               )}
               {!item.view_once && item.max_views && (
@@ -397,7 +399,13 @@ export function ItemCard({
                 </p>
                 <p className="text-[11px] text-muted-foreground">
                   {item.view_once
-                    ? "Одноразовый просмотр — удалится после открытия."
+                    ? item.view_once_after_audio
+                      ? item.view_once_duration_sec
+                        ? `Одноразовый просмотр — удалится через ${item.view_once_duration_sec} сек после окончания ГС (скриншоты заблокированы).`
+                        : "Одноразовый просмотр — удалится после полного прослушивания ГС (скриншоты заблокированы)."
+                      : item.view_once_duration_sec
+                        ? `Одноразовый просмотр — таймер ${item.view_once_duration_sec >= 60 ? `${item.view_once_duration_sec / 60} мин` : `${item.view_once_duration_sec} сек`} после открытия (скриншоты заблокированы).`
+                        : "Одноразовый просмотр — время просмотра не ограничено, удалится после закрытия (скриншоты заблокированы)."
                     : item.max_views
                       ? `Осталось открытий: ${Math.max(0, item.max_views - (item.view_count || 0))} из ${item.max_views}`
                       : "Требуется ввод PIN-кода для просмотра."}
@@ -879,90 +887,6 @@ export function ItemCard({
           url={item.content}
           subtitle="Отсканируйте на телефоне или другом устройстве"
         />
-      )}
-
-      {/* Inline Preview / Burn-After-Reading Modal */}
-      {previewData && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-          onContextMenu={(e) => {
-            if (previewData.burned || previewData.can_download === false) e.preventDefault();
-          }}
-        >
-          <div className="surface-card w-full max-w-2xl max-h-[90vh] overflow-y-auto p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2 min-w-0">
-                {previewData.burned && (
-                  <Badge variant="warning">
-                    <Flame className="h-3 w-3" /> Удалено после закрытия
-                  </Badge>
-                )}
-                {!previewData.burned && previewData.remaining_views !== null && previewData.remaining_views !== undefined && (
-                  <Badge variant="outline">
-                    <Eye className="h-3 w-3" /> Осталось открытий: {previewData.remaining_views}
-                  </Badge>
-                )}
-                <h3 className="truncate text-sm font-semibold">
-                  {previewData.title || previewData.file_name || "Просмотр"}
-                </h3>
-              </div>
-              <Button type="button" variant="ghost" size="icon" onClick={closePreview}>
-                <X className="h-4 w-4" />
-              </Button>
-            </div>
-
-            {previewData.view_url && previewData.file_mime?.startsWith("image/") && (
-              <img
-                src={previewData.view_url}
-                alt={previewData.title || "Preview"}
-                className="max-h-[65vh] w-full rounded-xl object-contain bg-black/40 select-none"
-                draggable={false}
-              />
-            )}
-
-            {previewData.view_url && previewData.file_mime?.startsWith("audio/") && (
-              <div className="rounded-xl bg-muted/50 p-4">
-                <audio
-                  src={previewData.view_url}
-                  controls
-                  autoPlay
-                  controlsList={previewData.burned || previewData.can_download === false ? "nodownload" : undefined}
-                  className="w-full"
-                />
-              </div>
-            )}
-
-            {previewData.view_url && previewData.file_mime?.startsWith("video/") && (
-              <video
-                src={previewData.view_url}
-                controls
-                autoPlay
-                controlsList={previewData.burned || previewData.can_download === false ? "nodownload" : undefined}
-                className="max-h-[65vh] w-full rounded-xl bg-black"
-              />
-            )}
-
-            {previewData.view_url && previewData.file_mime === "application/pdf" && (
-              <iframe
-                src={previewData.view_url}
-                className="h-[65vh] w-full rounded-xl border border-border"
-                title="PDF Preview"
-              />
-            )}
-
-            {previewData.content && (
-              <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-muted/60 p-3.5 font-mono text-xs select-text">
-                {previewData.content}
-              </pre>
-            )}
-
-            <div className="flex justify-end">
-              <Button type="button" onClick={closePreview}>
-                Закрыть
-              </Button>
-            </div>
-          </div>
-        </div>
       )}
     </>
   );

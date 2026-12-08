@@ -164,6 +164,8 @@ async def serialize_items(
                 is_pinned=it.is_pinned,
                 is_favorite=it.id in fav_ids,
                 view_once=is_view_once,
+                view_once_duration_sec=it.view_once_duration_sec if is_view_once else None,
+                view_once_after_audio=bool(it.view_once_after_audio) if is_view_once else False,
                 has_pin=has_pin,
                 max_views=it.max_views,
                 view_count=it.view_count,
@@ -179,8 +181,8 @@ async def serialize_items(
     return out
 
 
-async def _delayed_delete_r2(file_key: str) -> None:
-    await asyncio.sleep(120)
+async def _delayed_delete_r2(file_key: str, delay_seconds: int = 3600) -> None:
+    await asyncio.sleep(delay_seconds)
     delete_object(file_key)
 
 
@@ -194,25 +196,33 @@ async def reveal_and_maybe_burn_item(
         if not verify_password(pin, item.pin_hash):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="INVALID_PIN")
 
-    can_download = not bool(item.view_once)
+    is_view_once = bool(item.view_once)
+    can_download = not is_view_once
     if can_download and item.group_id:
         grp = await db.get(Group, item.group_id)
         if grp and not grp.allow_download:
             can_download = False
 
     item.view_count = (item.view_count or 0) + 1
-    should_burn = bool(item.view_once) or (
+    should_burn = is_view_once or (
         item.max_views is not None and item.view_count >= item.max_views
     )
     remaining_views = (
         0
-        if item.view_once
+        if is_view_once
         else (max(0, item.max_views - item.view_count) if item.max_views is not None else None)
     )
 
+    view_once_duration_sec = item.view_once_duration_sec if is_view_once else None
+    view_once_after_audio = bool(item.view_once_after_audio) if is_view_once else False
+
+    burn_media_ttl = 3600
+    if should_burn and is_view_once and view_once_duration_sec and not view_once_after_audio:
+        burn_media_ttl = max(300, view_once_duration_sec + 120)
+
     view_url = None
     if item.type == "file" and item.file_key:
-        ttl = 90 if should_burn else None
+        ttl = burn_media_ttl if should_burn else None
         view_url = create_presigned_download_url(item.file_key, item.file_name, inline=True, expires_in=ttl)
 
     resp = ItemRevealResponse(
@@ -224,6 +234,9 @@ async def reveal_and_maybe_burn_item(
         file_name=item.file_name,
         file_mime=item.file_mime,
         burned=should_burn,
+        view_once=is_view_once,
+        view_once_duration_sec=view_once_duration_sec,
+        view_once_after_audio=view_once_after_audio,
         remaining_views=remaining_views,
         can_download=can_download,
     )
@@ -234,7 +247,7 @@ async def reveal_and_maybe_burn_item(
                 owner = await db.get(User, item.owner_id)
                 if owner:
                     owner.storage_used_bytes = max(0, owner.storage_used_bytes - item.file_size)
-            background_tasks.add_task(_delayed_delete_r2, item.file_key)
+            background_tasks.add_task(_delayed_delete_r2, item.file_key, burn_media_ttl)
         await db.delete(item)
         await db.commit()
     else:

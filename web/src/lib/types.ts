@@ -56,6 +56,8 @@ export interface Item {
   is_pinned: boolean;
   is_favorite: boolean;
   view_once?: boolean;
+  view_once_duration_sec?: number | null;
+  view_once_after_audio?: boolean;
   has_pin?: boolean;
   max_views?: number | null;
   view_count?: number;
@@ -77,6 +79,9 @@ export interface ItemRevealResponse {
   file_name: string | null;
   file_mime: string | null;
   burned: boolean;
+  view_once?: boolean;
+  view_once_duration_sec?: number | null;
+  view_once_after_audio?: boolean;
   remaining_views?: number | null;
   can_download?: boolean;
 }

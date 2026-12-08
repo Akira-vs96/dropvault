@@ -20,6 +20,8 @@ import {
   Send,
   ShieldCheck,
   Square,
+  Timer,
+  Volume2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -50,6 +52,15 @@ const EXPIRATION_PILLS = [
   { label: "7д", title: "Удалить через 7 дней", value: "10080" },
 ];
 
+const VIEW_ONCE_TIMER_PILLS: Array<{ label: string; title: string; value: number | null }> = [
+  { label: "∞", title: "Бесконечно (пока не закроешь)", value: null },
+  { label: "5с", title: "Удалить через 5 секунд", value: 5 },
+  { label: "15с", title: "Удалить через 15 секунд", value: 15 },
+  { label: "30с", title: "Удалить через 30 секунд", value: 30 },
+  { label: "1м", title: "Удалить через 1 минуту", value: 60 },
+  { label: "3м", title: "Удалить через 3 минуты (макс.)", value: 180 },
+];
+
 export function QuickDropBox({ groupId = null, publicToken = null, groupPin = null, onDropped }: QuickDropBoxProps) {
   const [text, setText] = React.useState("");
   const [title, setTitle] = React.useState("");
@@ -57,6 +68,8 @@ export function QuickDropBox({ groupId = null, publicToken = null, groupPin = nu
   const [guestName, setGuestName] = React.useState("");
   const [expiresIn, setExpiresIn] = React.useState("");
   const [viewOnce, setViewOnce] = React.useState(false);
+  const [viewOnceDurationSec, setViewOnceDurationSec] = React.useState<number | null>(null);
+  const [viewOnceAfterAudio, setViewOnceAfterAudio] = React.useState(false);
   const [maxViews, setMaxViews] = React.useState<number | null>(null);
   const [pin, setPin] = React.useState("");
   const [compressImages, setCompressImages] = React.useState(true);
@@ -232,6 +245,8 @@ export function QuickDropBox({ groupId = null, publicToken = null, groupPin = nu
                 tags,
                 guest_author_name: guestName.trim() || "Guest",
                 view_once: viewOnce,
+                view_once_duration_sec: viewOnce ? viewOnceDurationSec : undefined,
+                view_once_after_audio: viewOnce ? viewOnceAfterAudio : false,
                 pin: pin.trim() || undefined,
                 max_views: viewOnce ? undefined : maxViews ?? undefined,
                 expires_in_minutes: expMins,
@@ -250,6 +265,8 @@ export function QuickDropBox({ groupId = null, publicToken = null, groupPin = nu
               file_size: file.size,
               tags,
               view_once: viewOnce,
+              view_once_duration_sec: viewOnce ? viewOnceDurationSec : undefined,
+              view_once_after_audio: viewOnce ? viewOnceAfterAudio : false,
               pin: pin.trim() || undefined,
               max_views: viewOnce ? undefined : maxViews ?? undefined,
               expires_in_minutes: expMins,
@@ -277,6 +294,8 @@ export function QuickDropBox({ groupId = null, publicToken = null, groupPin = nu
               tags,
               guest_author_name: guestName.trim() || "Guest",
               view_once: viewOnce,
+              view_once_duration_sec: viewOnce ? viewOnceDurationSec : undefined,
+              view_once_after_audio: viewOnce ? viewOnceAfterAudio : false,
               pin: pin.trim() || undefined,
               max_views: viewOnce ? undefined : maxViews ?? undefined,
               expires_in_minutes: expMins,
@@ -303,6 +322,8 @@ export function QuickDropBox({ groupId = null, publicToken = null, groupPin = nu
       setTitle("");
       setTagsRaw("");
       setViewOnce(false);
+      setViewOnceDurationSec(null);
+      setViewOnceAfterAudio(false);
       setMaxViews(null);
       setPin("");
       onDropped();
@@ -474,15 +495,21 @@ export function QuickDropBox({ groupId = null, publicToken = null, groupPin = nu
             <button
               type="button"
               onClick={() => {
-                setViewOnce(!viewOnce);
-                if (!viewOnce) setMaxViews(null);
+                const next = !viewOnce;
+                setViewOnce(next);
+                if (next) {
+                  setMaxViews(null);
+                } else {
+                  setViewOnceDurationSec(null);
+                  setViewOnceAfterAudio(false);
+                }
               }}
               className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-all ${
                 viewOnce
                   ? "border-amber-500/60 bg-amber-500/15 text-amber-500"
                   : "border-border/80 dark:border-border/60 bg-muted/40 text-muted-foreground hover:text-foreground"
               }`}
-              title="После первого просмотра запись удаляется (без скачивания)"
+              title="После первого просмотра запись удаляется (без скачивания и скриншотов)"
             >
               <Flame className="h-3.5 w-3.5" />
               1 просмотр
@@ -504,6 +531,46 @@ export function QuickDropBox({ groupId = null, publicToken = null, groupPin = nu
             </button>
           </div>
         </div>
+
+        {viewOnce && (
+          <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-2.5 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
+              <Timer className="h-3.5 w-3.5" /> Время просмотра:
+            </span>
+            <div className="flex flex-wrap items-center gap-1">
+              {VIEW_ONCE_TIMER_PILLS.map((pill) => {
+                const active = viewOnceDurationSec === pill.value;
+                return (
+                  <button
+                    key={pill.label}
+                    type="button"
+                    title={pill.title}
+                    onClick={() => setViewOnceDurationSec(pill.value)}
+                    className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
+                      active
+                        ? "bg-amber-500 text-white shadow-sm"
+                        : "bg-background/80 border border-amber-500/30 text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                title="Удалится после того, как голосовое сообщение (или видео) полностью проиграется"
+                onClick={() => setViewOnceAfterAudio(!viewOnceAfterAudio)}
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
+                  viewOnceAfterAudio
+                    ? "bg-amber-500 text-white shadow-sm"
+                    : "bg-background/80 border border-amber-500/30 text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Volume2 className="h-3 w-3" /> После ГС
+              </button>
+            </div>
+          </div>
+        )}
 
         {optionsOpen && (
           <div className="rounded-xl border border-border/80 bg-muted/30 p-3 space-y-2.5">

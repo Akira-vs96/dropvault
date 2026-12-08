@@ -225,6 +225,8 @@ async def create_item(
         tags=clean_tags,
         is_pinned=payload.is_pinned,
         view_once=payload.view_once,
+        view_once_duration_sec=payload.view_once_duration_sec if payload.view_once else None,
+        view_once_after_audio=payload.view_once_after_audio if payload.view_once else False,
         pin_hash=pin_hash,
         max_views=max_views,
         expires_at=expires_at,

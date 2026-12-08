@@ -4,6 +4,7 @@ import * as React from "react";
 import { QueryClient, QueryClientProvider, type QueryKey } from "@tanstack/react-query";
 import { ThemeProvider, useTheme } from "next-themes";
 import { Toaster } from "sonner";
+import { ProtectedPreviewProvider } from "@/components/protected-preview-provider";
 import { getStoredTokens, RQ_CACHE_KEY } from "@/lib/api";
 
 const PERSISTED_ROOT_KEYS = new Set(["me", "groups", "collections", "items", "group", "group-members"]);
@@ -116,7 +117,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
     <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
       <ThemeColorSync />
       <QueryClientProvider client={queryClient}>
-        {children}
+        <ProtectedPreviewProvider>{children}</ProtectedPreviewProvider>
         <Toaster richColors position="bottom-right" />
       </QueryClientProvider>
     </ThemeProvider>
