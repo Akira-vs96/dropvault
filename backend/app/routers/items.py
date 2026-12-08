@@ -9,7 +9,7 @@ from app.core.database import AsyncSessionLocal, get_db
 from app.core.deps import (
     ensure_can_access_item,
     get_current_user,
-    purge_expired_items,
+    purge_expired_items_bg,
     remove_item_with_storage,
     require_group_member,
     reveal_and_maybe_burn_item,
@@ -87,6 +87,7 @@ async def presign_upload(
 
 @router.get("/items", response_model=list[ItemResponse])
 async def list_items(
+    background_tasks: BackgroundTasks,
     scope: Literal["personal", "group", "all"] = Query(default="personal"),
     group_id: uuid.UUID | None = Query(default=None),
     type: Literal["text", "link", "file"] | None = Query(default=None),
@@ -100,8 +101,9 @@ async def list_items(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    await purge_expired_items(db)
-    stmt = select(Item)
+    background_tasks.add_task(purge_expired_items_bg)
+    now = datetime.now(timezone.utc)
+    stmt = select(Item).where(or_(Item.expires_at.is_(None), Item.expires_at > now))
 
     if scope == "personal":
         stmt = stmt.where(Item.group_id.is_(None), Item.owner_id == current_user.id)

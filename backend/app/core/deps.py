@@ -5,7 +5,7 @@ from fastapi import BackgroundTasks, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.core.database import get_db
+from app.core.database import AsyncSessionLocal, get_db
 from app.core.security import decode_token, verify_password
 from app.models.models import Favorite, Group, GroupMember, Item, ItemComment, ItemReaction, User
 from app.schemas.schemas import ItemResponse, ItemRevealResponse, ReactionSummary
@@ -265,3 +265,9 @@ async def purge_expired_items(db: AsyncSession) -> int:
         await remove_item_with_storage(db, item)
     await db.commit()
     return len(expired)
+
+
+async def purge_expired_items_bg() -> None:
+    """Run expired-item cleanup in a dedicated session for BackgroundTasks."""
+    async with AsyncSessionLocal() as session:
+        await purge_expired_items(session)

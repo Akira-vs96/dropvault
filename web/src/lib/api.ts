@@ -20,6 +20,7 @@ export const API_BASE =
 
 const ACCESS_KEY = "dropvault_access_token";
 const REFRESH_KEY = "dropvault_refresh_token";
+export const RQ_CACHE_KEY = "dropvault_rq_cache_v1";
 
 export function getStoredTokens() {
   if (typeof window === "undefined") return { access: null, refresh: null };
@@ -37,27 +38,36 @@ export function setStoredTokens(access: string, refresh: string) {
 export function clearStoredTokens() {
   localStorage.removeItem(ACCESS_KEY);
   localStorage.removeItem(REFRESH_KEY);
+  localStorage.removeItem(RQ_CACHE_KEY);
 }
 
+let refreshPromise: Promise<string | null> | null = null;
+
 async function refreshAccessToken(): Promise<string | null> {
+  if (refreshPromise) return refreshPromise;
   const { refresh } = getStoredTokens();
   if (!refresh) return null;
-  try {
-    const res = await fetch(`${API_BASE}/api/auth/refresh`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: refresh }),
-    });
-    if (!res.ok) {
-      clearStoredTokens();
+  refreshPromise = (async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: refresh }),
+      });
+      if (!res.ok) {
+        clearStoredTokens();
+        return null;
+      }
+      const data: TokenResponse = await res.json();
+      setStoredTokens(data.access_token, data.refresh_token);
+      return data.access_token;
+    } catch {
       return null;
+    } finally {
+      refreshPromise = null;
     }
-    const data: TokenResponse = await res.json();
-    setStoredTokens(data.access_token, data.refresh_token);
-    return data.access_token;
-  } catch {
-    return null;
-  }
+  })();
+  return refreshPromise;
 }
 
 export async function apiFetch<T>(path: string, init: RequestInit = {}, auth = true): Promise<T> {

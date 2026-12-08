@@ -56,22 +56,27 @@ export function GroupClientPage() {
   const [mediaFilter, setMediaFilter] = React.useState<GroupFilter>("all");
   const [authorFilter, setAuthorFilter] = React.useState<string>("");
   const [query, setQuery] = React.useState("");
+  const [hasToken, setHasToken] = React.useState(false);
 
   React.useEffect(() => {
-    if (!getStoredTokens().access) router.replace("/login");
+    if (!getStoredTokens().access) {
+      router.replace("/login");
+    } else {
+      setHasToken(true);
+    }
   }, [router]);
 
-  const userQ = useQuery({ queryKey: ["me"], queryFn: api.me });
-  const groupsQ = useQuery({ queryKey: ["groups"], queryFn: api.listGroups, enabled: !!userQ.data });
+  const userQ = useQuery({ queryKey: ["me"], queryFn: api.me, enabled: hasToken });
+  const groupsQ = useQuery({ queryKey: ["groups"], queryFn: api.listGroups, enabled: hasToken });
   const groupQ = useQuery({
     queryKey: ["group", groupId],
     queryFn: () => api.getGroup(groupId),
-    enabled: !!userQ.data && !!groupId && groupId !== "_",
+    enabled: hasToken && !!groupId && groupId !== "_",
   });
   const membersQ = useQuery({
     queryKey: ["group-members", groupId],
     queryFn: () => api.listMembers(groupId),
-    enabled: !!userQ.data && !!groupId && groupId !== "_",
+    enabled: hasToken && !!groupId && groupId !== "_",
   });
   const itemsQ = useQuery({
     queryKey: ["items", "group-items", groupId, mediaFilter, authorFilter, query],
@@ -94,7 +99,7 @@ export function GroupClientPage() {
         q: query || undefined,
       });
     },
-    enabled: !!userQ.data && !!groupId && groupId !== "_",
+    enabled: hasToken && !!groupId && groupId !== "_",
   });
 
   const liveConnected = useRealtimeSync({

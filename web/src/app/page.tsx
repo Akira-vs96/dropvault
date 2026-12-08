@@ -39,12 +39,15 @@ function DashboardInner() {
   const [tagFilter, setTagFilter] = React.useState<string>("");
   const [selectionMode, setSelectionMode] = React.useState(false);
   const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
+  const [hasToken, setHasToken] = React.useState(false);
   const searchRef = React.useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
     const { access } = getStoredTokens();
     if (!access) {
       router.replace("/login");
+    } else {
+      setHasToken(true);
     }
   }, [router]);
 
@@ -59,13 +62,13 @@ function DashboardInner() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const userQ = useQuery({ queryKey: ["me"], queryFn: api.me });
-  const groupsQ = useQuery({ queryKey: ["groups"], queryFn: api.listGroups, enabled: !!userQ.data });
-  const collectionsQ = useQuery({ queryKey: ["collections"], queryFn: api.listCollections, enabled: !!userQ.data });
+  const userQ = useQuery({ queryKey: ["me"], queryFn: api.me, enabled: hasToken });
+  const groupsQ = useQuery({ queryKey: ["groups"], queryFn: api.listGroups, enabled: hasToken });
+  const collectionsQ = useQuery({ queryKey: ["collections"], queryFn: api.listCollections, enabled: hasToken });
 
   const itemsQ = useQuery({
     queryKey: ["items", tab, collectionId, query, typeFilter, tagFilter],
-    enabled: !!userQ.data,
+    enabled: hasToken,
     queryFn: () => {
       if (tab === "collection" && collectionId) return api.listCollectionItems(collectionId);
       if (tab === "favorites") return api.listFavorites();
