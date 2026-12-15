@@ -148,8 +148,9 @@ function DashboardInner() {
               {liveConnected && (
                 <span
                   title="Мгновенная синхронизация активна"
-                  className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-500"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/25 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400"
                 >
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
                   <Wifi className="h-3 w-3" /> Live
                 </span>
               )}
@@ -204,10 +205,10 @@ function DashboardInner() {
                   key={fc.id}
                   type="button"
                   onClick={() => setTypeFilter(fc.id)}
-                  className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                     typeFilter === fc.id
-                      ? "bg-primary text-primary-foreground"
-                      : "bg-secondary text-secondary-foreground hover:bg-accent"
+                      ? "bg-primary text-primary-foreground shadow-sm"
+                      : "border border-border bg-card text-muted-foreground hover:bg-muted/70 hover:text-foreground"
                   }`}
                 >
                   {fc.label}
@@ -218,9 +219,9 @@ function DashboardInner() {
                   key={tg}
                   type="button"
                   onClick={() => setTagFilter(tagFilter === tg ? "" : tg)}
-                  className={`rounded-full px-2.5 py-1 text-xs transition-colors ${
+                  className={`rounded-md px-2.5 py-1 text-xs transition-colors ${
                     tagFilter === tg
-                      ? "bg-primary/20 text-primary border border-primary"
+                      ? "bg-accent text-accent-foreground border border-primary/40 font-medium"
                       : "border border-border text-muted-foreground hover:text-foreground"
                   }`}
                 >

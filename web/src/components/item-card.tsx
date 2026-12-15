@@ -342,7 +342,15 @@ export function ItemCard({
                 />
               )}
               <Badge variant={item.type === "link" ? "default" : item.type === "file" ? "success" : "secondary"}>
-                {isAudio ? "ГС / АУДИО" : isCodeBlock ? "КОД" : item.type.toUpperCase()}
+                {isAudio
+                  ? "ГС / Аудио"
+                  : isCodeBlock
+                    ? "Код"
+                    : item.type === "link"
+                      ? "Ссылка"
+                      : item.type === "file"
+                        ? "Файл"
+                        : "Текст"}
               </Badge>
               {item.view_once && (
                 <Badge variant="warning">
@@ -475,16 +483,16 @@ export function ItemCard({
               )}
 
               {item.type === "text" && item.content && (
-                <div className="relative rounded-xl border border-border/60 bg-muted/60 overflow-hidden">
+                <div className="relative rounded-lg border border-border bg-muted/50 overflow-hidden">
                   {isCodeBlock && (
-                    <div className="flex items-center justify-between border-b border-border/60 bg-background/50 px-3 py-1 text-[11px] text-muted-foreground">
+                    <div className="flex items-center justify-between border-b border-border bg-card/80 px-3 py-1.5 text-[11px] text-muted-foreground">
                       <span className="flex items-center gap-1 font-mono">
                         <Code2 className="h-3 w-3 text-primary" /> code
                       </span>
                       <button
                         type="button"
                         onClick={handleCopy}
-                        className="inline-flex items-center gap-1 hover:text-foreground"
+                        className="inline-flex items-center gap-1 hover:text-foreground transition-colors"
                       >
                         {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
                         {copied ? "Скопировано" : "Копировать"}
@@ -502,7 +510,7 @@ export function ItemCard({
                   href={item.content}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="block rounded-xl border border-border/70 bg-muted/40 p-2.5 space-y-2 hover:border-primary/50 transition-colors"
+                  className="block rounded-lg border border-border bg-muted/40 p-2.5 space-y-2 hover:border-primary/50 transition-colors"
                 >
                   {item.og_image && (
                     <img
@@ -533,7 +541,7 @@ export function ItemCard({
 
               {item.type === "file" && (
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2 rounded-xl border border-border/70 dark:border-transparent bg-muted/50 p-3">
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/50 p-3">
                     <div className="flex min-w-0 items-center gap-2.5">
                       <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
                         {isAudio ? <FileAudio className="h-4 w-4" /> : <FileText className="h-4 w-4" />}

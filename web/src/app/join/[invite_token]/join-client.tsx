@@ -39,8 +39,8 @@ export function JoinClientPage() {
 
   if (error) {
     return (
-      <div className="flex min-h-screen items-center justify-center p-4">
-        <div className="max-w-sm space-y-4 rounded-2xl border border-border bg-card p-6 text-center">
+      <div className="flex min-h-screen items-center justify-center p-4 bg-background">
+        <div className="surface-card max-w-sm space-y-4 p-6 text-center">
           <Users className="mx-auto h-8 w-8 text-destructive" />
           <h1 className="text-lg font-semibold">Cannot Join Group</h1>
           <p className="text-xs text-muted-foreground">{error}</p>

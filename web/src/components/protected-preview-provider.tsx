@@ -276,7 +276,7 @@ export function ProtectedPreviewProvider({ children }: { children: React.ReactNo
             >
               {/* Top countdown progress bar */}
               {progressPct !== null && (
-                <div className="absolute inset-x-0 top-0 h-1 bg-muted overflow-hidden rounded-t-2xl">
+                <div className="absolute inset-x-0 top-0 h-1 bg-muted overflow-hidden rounded-t-xl">
                   <div
                     className="h-full bg-amber-500 transition-[width] duration-200 ease-linear"
                     style={{ width: `${progressPct}%` }}

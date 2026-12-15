@@ -457,7 +457,7 @@ export function QuickDropBox({ groupId = null, publicToken = null, groupPin = nu
                 ? "Добавьте описание или комментарий (необязательно)..."
                 : "Напишите текст, код, заметку или вставьте ссылку (https://...)..."
           }
-          className="w-full resize-y rounded-xl border border-input bg-white dark:border-border/70 dark:bg-muted/35 p-3 text-base sm:text-sm outline-none transition-all placeholder:text-muted-foreground/80 focus:border-primary focus:ring-2 focus:ring-primary/20"
+          className="w-full resize-y rounded-lg border border-input bg-background dark:bg-muted/50 p-3 text-base sm:text-sm outline-none transition-colors placeholder:text-muted-foreground/75 focus:border-primary focus:bg-card focus:ring-2 focus:ring-primary/20"
         />
 
         <Input
@@ -469,7 +469,7 @@ export function QuickDropBox({ groupId = null, publicToken = null, groupPin = nu
 
         {/* Custom Segmented Controls: Auto-Delete + View-Once */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-          <div className="flex items-center gap-1 rounded-xl border border-border/80 dark:border-border/60 bg-muted/40 p-1">
+          <div className="flex items-center gap-1 rounded-lg border border-border bg-muted/50 p-1">
             <Clock className="ml-1.5 mr-1 h-3.5 w-3.5 text-muted-foreground shrink-0" />
             {EXPIRATION_PILLS.map((pill) => {
               const active = expiresIn === pill.value;
@@ -479,7 +479,7 @@ export function QuickDropBox({ groupId = null, publicToken = null, groupPin = nu
                   type="button"
                   title={pill.title}
                   onClick={() => setExpiresIn(pill.value)}
-                  className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-all ${
+                  className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
                     active
                       ? "bg-primary text-primary-foreground shadow-sm"
                       : "text-muted-foreground hover:text-foreground"
@@ -504,10 +504,10 @@ export function QuickDropBox({ groupId = null, publicToken = null, groupPin = nu
                   setViewOnceAfterAudio(false);
                 }
               }}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-all ${
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
                 viewOnce
-                  ? "border-amber-500/60 bg-amber-500/15 text-amber-500"
-                  : "border-border/80 dark:border-border/60 bg-muted/40 text-muted-foreground hover:text-foreground"
+                  ? "border-amber-500/60 bg-amber-500/15 text-amber-700 dark:text-amber-400"
+                  : "border-border bg-muted/50 text-muted-foreground hover:text-foreground"
               }`}
               title="После первого просмотра запись удаляется (без скачивания и скриншотов)"
             >
@@ -518,10 +518,10 @@ export function QuickDropBox({ groupId = null, publicToken = null, groupPin = nu
             <button
               type="button"
               onClick={() => setOptionsOpen(!optionsOpen)}
-              className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-all ${
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors ${
                 optionsOpen || pin.trim() || maxViews
                   ? "border-primary/60 bg-primary/10 text-primary"
-                  : "border-border/80 dark:border-border/60 bg-muted/40 text-muted-foreground hover:text-foreground"
+                  : "border-border bg-muted/50 text-muted-foreground hover:text-foreground"
               }`}
               title="PIN-код, лимит просмотров, сжатие фото"
             >

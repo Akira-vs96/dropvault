@@ -43,7 +43,7 @@ export function QrModal({ open, onClose, title, url, subtitle }: QrModalProps) {
       onClick={onClose}
     >
       <div
-        className="w-full max-w-sm rounded-2xl border border-border bg-card p-5 shadow-2xl space-y-4"
+        className="surface-card w-full max-w-sm p-5 shadow-2xl space-y-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-2">

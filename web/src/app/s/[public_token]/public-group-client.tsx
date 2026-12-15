@@ -4,10 +4,12 @@ import * as React from "react";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Eye, Inbox, KeyRound, Loader2, Lock, QrCode, UploadCloud, Wifi } from "lucide-react";
+import { Eye, KeyRound, Loader2, Lock, QrCode, UploadCloud, Wifi } from "lucide-react";
+import { BrandMark } from "@/components/brand-mark";
 import { ItemCard } from "@/components/item-card";
 import { QrModal } from "@/components/qr-modal";
 import { QuickDropBox } from "@/components/quick-drop-box";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -48,13 +50,13 @@ export function PublicGroupClientPage() {
   const errMsg = groupQ.error instanceof Error ? groupQ.error.message : "";
   if (groupQ.isError && (errMsg === "PIN_REQUIRED" || errMsg === "INVALID_PIN")) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center p-4">
+      <div className="flex min-h-screen flex-col items-center justify-center p-4 bg-background">
         <form
           onSubmit={(e) => {
             e.preventDefault();
             setSubmittedPin(groupPin.trim());
           }}
-          className="w-full max-w-sm space-y-4 rounded-2xl border border-border bg-card p-6 text-center shadow-xl"
+          className="surface-card w-full max-w-sm space-y-4 p-6 text-center"
         >
           <KeyRound className="mx-auto h-8 w-8 text-amber-500" />
           <div>
@@ -83,8 +85,8 @@ export function PublicGroupClientPage() {
 
   if (groupQ.isError || !groupQ.data) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center p-4 text-center">
-        <div className="max-w-md space-y-4 rounded-2xl border border-border bg-card p-8">
+      <div className="flex min-h-screen flex-col items-center justify-center p-4 text-center bg-background">
+        <div className="surface-card max-w-md space-y-4 p-8">
           <Lock className="mx-auto h-8 w-8 text-muted-foreground" />
           <h1 className="text-lg font-semibold">This group is private or unavailable</h1>
           <p className="text-xs text-muted-foreground">
@@ -104,25 +106,24 @@ export function PublicGroupClientPage() {
 
   return (
     <div className="min-h-screen bg-background">
-      <header className="border-b border-border bg-card">
+      <header className="sticky top-0 z-30 border-b border-border bg-card/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3 sm:px-6">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-              <Inbox className="h-4 w-4" />
-            </div>
+            <BrandMark />
             <span className="font-semibold tracking-tight">DropVault</span>
-            <Badge variant="outline" className="hidden sm:inline-flex">Guest Access</Badge>
+            <Badge variant="outline" className="hidden sm:inline-flex">Гостевой доступ</Badge>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <ThemeToggle />
             <Button type="button" variant="outline" size="sm" onClick={() => setQrOpen(true)}>
               <QrCode className="h-4 w-4" />
               <span className="hidden sm:inline">QR</span>
             </Button>
             <Link href="/login">
-              <Button variant="ghost" size="sm">Sign in</Button>
+              <Button variant="ghost" size="sm">Войти</Button>
             </Link>
-            <Link href="/register">
-              <Button size="sm">Create Free Vault</Button>
+            <Link href="/register" className="hidden sm:inline-block">
+              <Button size="sm">Создать Vault</Button>
             </Link>
           </div>
         </div>

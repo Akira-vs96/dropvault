@@ -4,8 +4,10 @@ import * as React from "react";
 import { Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { Check, FileIcon, Loader2, Send, Sparkles } from "lucide-react";
+import { Check, FileIcon, Loader2, Send } from "lucide-react";
 import { toast } from "sonner";
+import { BrandMark } from "@/components/brand-mark";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, getStoredTokens } from "@/lib/api";
@@ -119,19 +121,22 @@ function ShareTargetInner() {
     <div className="min-h-screen flex items-center justify-center p-4 bg-background">
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-md rounded-2xl border border-border bg-card p-5 shadow-xl space-y-4"
+        className="surface-card w-full max-w-md p-5 sm:p-6 space-y-4"
       >
-        <div className="flex items-center gap-2">
-          <Sparkles className="h-5 w-5 text-primary" />
-          <h1 className="text-lg font-semibold">Отправить в DropVault</h1>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <BrandMark />
+            <h1 className="text-base font-semibold">Отправить в DropVault</h1>
+          </div>
+          <ThemeToggle />
         </div>
 
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           <label className="text-xs font-medium text-muted-foreground">Куда сохранить</label>
           <select
             value={targetGroupId}
             onChange={(e) => setTargetGroupId(e.target.value)}
-            className="w-full rounded-xl border border-border bg-secondary/40 px-3 py-2 text-sm"
+            className="w-full rounded-lg border border-input bg-background dark:bg-muted/50 px-3 py-2 text-sm outline-none focus:border-primary"
           >
             <option value="">Личный Vault</option>
             {(groupsQ.data ?? [])
@@ -155,7 +160,7 @@ function ShareTargetInner() {
           onChange={(e) => setContent(e.target.value)}
           rows={4}
           placeholder="Текст или ссылка..."
-          className="w-full rounded-xl border border-border bg-secondary/40 px-3 py-2 text-sm outline-none focus:border-primary/60"
+          className="w-full rounded-lg border border-input bg-background dark:bg-muted/50 px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
         />
 
         {sharedFiles.length > 0 && (

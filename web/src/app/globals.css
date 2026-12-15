@@ -4,44 +4,44 @@
 
 @layer base {
   :root {
-    --background: 240 6% 96.5%;
-    --foreground: 240 10% 6%;
+    --background: 90 8% 95%;
+    --foreground: 210 13% 9%;
     --card: 0 0% 100%;
-    --card-foreground: 240 10% 6%;
-    --primary: 239 84% 62%;
+    --card-foreground: 210 13% 9%;
+    --primary: 172 72% 21%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 240 5% 93%;
-    --secondary-foreground: 240 6% 12%;
-    --muted: 240 5% 93%;
-    --muted-foreground: 240 4% 42%;
-    --accent: 240 5% 93%;
-    --accent-foreground: 240 6% 12%;
-    --destructive: 347 77% 50%;
+    --secondary: 90 7% 90.5%;
+    --secondary-foreground: 210 13% 12%;
+    --muted: 90 7% 91.5%;
+    --muted-foreground: 210 8% 38%;
+    --accent: 172 22% 91%;
+    --accent-foreground: 172 72% 18%;
+    --destructive: 350 74% 45%;
     --destructive-foreground: 0 0% 100%;
-    --border: 240 6% 82%;
-    --input: 240 6% 80%;
-    --ring: 239 84% 62%;
-    --radius: 0.75rem;
+    --border: 95 8% 84%;
+    --input: 95 8% 80%;
+    --ring: 172 72% 21%;
+    --radius: 0.625rem;
   }
 
   .dark {
-    --background: 240 10% 4.5%;
-    --foreground: 0 0% 96%;
-    --card: 240 8% 7.8%;
-    --card-foreground: 0 0% 96%;
-    --primary: 239 84% 67%;
-    --primary-foreground: 0 0% 100%;
-    --secondary: 240 5% 13%;
-    --secondary-foreground: 0 0% 94%;
-    --muted: 240 5% 12%;
-    --muted-foreground: 240 5% 60%;
-    --accent: 240 5% 13%;
-    --accent-foreground: 0 0% 96%;
-    --destructive: 347 77% 52%;
+    --background: 204 15% 6.5%;
+    --foreground: 200 18% 94%;
+    --card: 203 16% 10%;
+    --card-foreground: 200 18% 94%;
+    --primary: 170 61% 44%;
+    --primary-foreground: 172 55% 6%;
+    --secondary: 203 14% 15%;
+    --secondary-foreground: 200 16% 92%;
+    --muted: 203 14% 13.5%;
+    --muted-foreground: 204 10% 60%;
+    --accent: 172 25% 16%;
+    --accent-foreground: 170 61% 72%;
+    --destructive: 350 72% 52%;
     --destructive-foreground: 0 0% 100%;
-    --border: 240 5% 14%;
-    --input: 240 5% 15%;
-    --ring: 239 84% 67%;
+    --border: 203 15% 18%;
+    --input: 203 15% 21%;
+    --ring: 170 61% 44%;
   }
 }
 
@@ -57,6 +57,13 @@
 
 @layer components {
   .surface-card {
-    @apply rounded-2xl border border-border dark:border-border/70 bg-card shadow-[0_1px_3px_rgba(15,23,42,0.06),0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-[0_1px_0_rgba(255,255,255,0.04)_inset,0_8px_24px_-12px_rgba(0,0,0,0.65)];
+    @apply rounded-xl border border-border bg-card shadow-[0_1px_2px_rgba(20,23,26,0.04)] dark:shadow-[0_1px_0_rgba(255,255,255,0.03)_inset,0_10px_24px_-16px_rgba(0,0,0,0.75)];
+  }
+
+  .vault-grid-bg {
+    background-image:
+      linear-gradient(to right, hsl(var(--border) / 0.45) 1px, transparent 1px),
+      linear-gradient(to bottom, hsl(var(--border) / 0.45) 1px, transparent 1px);
+    background-size: 28px 28px;
   }
 }

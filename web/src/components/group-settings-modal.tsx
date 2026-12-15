@@ -85,8 +85,8 @@ export function GroupSettingsModal({
 
         {/* Visibility Modes */}
         <div className="space-y-2.5">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Group Visibility Mode
+          <h3 className="text-xs font-semibold text-muted-foreground">
+            Режим доступа к группе
           </h3>
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
             {[
@@ -304,8 +304,8 @@ export function GroupSettingsModal({
         {/* Direct Invite by Username / Email */}
         {isOwner && (
           <form onSubmit={handleInvite} className="space-y-2">
-            <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Add Member by Username or Email
+            <label className="text-xs font-semibold text-muted-foreground">
+              Добавить участника по логину или email
             </label>
             <div className="flex flex-wrap gap-2">
               <Input
@@ -331,8 +331,8 @@ export function GroupSettingsModal({
 
         {/* Members List */}
         <div className="space-y-2">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Members ({members.length})
+          <h3 className="text-xs font-semibold text-muted-foreground">
+            Участники ({members.length})
           </h3>
           <div className="divide-y divide-border rounded-xl border border-border">
             {members.map((m) => (

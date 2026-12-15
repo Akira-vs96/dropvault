@@ -4,7 +4,6 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useTheme } from "next-themes";
 import {
   Bell,
   BellOff,
@@ -16,16 +15,16 @@ import {
   Inbox,
   LogOut,
   Menu,
-  Moon,
   Pencil,
   Plus,
   Star,
-  Sun,
   UploadCloud,
   Users,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { BrandMark } from "@/components/brand-mark";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { InstallPwaButton } from "@/components/install-pwa-button";
@@ -55,7 +54,6 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
   const activeCollection = searchParams.get("collection");
   const router = useRouter();
   const qc = useQueryClient();
-  const { theme, setTheme } = useTheme();
   const [mobileOpen, setMobileOpen] = React.useState(false);
 
   const [createOpen, setCreateOpen] = React.useState(false);
@@ -176,13 +174,11 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
 
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between overflow-y-auto p-4">
-      <div className="space-y-5">
-        <div className="flex items-center justify-between">
+      <div className="space-y-6">
+        <div className="flex items-center justify-between px-1">
           <Link href="/" className="flex items-center gap-2.5 font-semibold tracking-tight">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
-              <Inbox className="h-4 w-4" />
-            </div>
-            <span className="text-base">DropVault</span>
+            <BrandMark />
+            <span className="text-[15px] font-semibold">DropVault</span>
           </Link>
           <div className="flex items-center gap-0.5">
             <Button
@@ -192,17 +188,9 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
               onClick={toggleNotifications}
               title={notifEnabled ? "Уведомления включены" : "Включить уведомления"}
             >
-              {notifEnabled ? <Bell className="h-4 w-4 text-primary" /> : <BellOff className="h-4 w-4" />}
+              {notifEnabled ? <Bell className="h-4 w-4 text-primary" /> : <BellOff className="h-4 w-4 text-muted-foreground" />}
             </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-              title="Переключить тему"
-            >
-              {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </Button>
+            <ThemeToggle />
           </div>
         </div>
 
@@ -212,11 +200,11 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
             onClick={() => setMobileOpen(false)}
             className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors ${
               pathname === "/" && !activeTab && !activeCollection
-                ? "bg-accent font-medium text-foreground"
-                : "text-muted-foreground hover:bg-accent/60"
+                ? "bg-accent font-medium text-accent-foreground"
+                : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
             }`}
           >
-            <Inbox className="h-4 w-4" />
+            <Inbox className="h-4 w-4 shrink-0" />
             Личный Vault
           </Link>
           <Link
@@ -224,11 +212,11 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
             onClick={() => setMobileOpen(false)}
             className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors ${
               pathname === "/" && activeTab === "favorites"
-                ? "bg-accent font-medium text-foreground"
-                : "text-muted-foreground hover:bg-accent/60"
+                ? "bg-accent font-medium text-accent-foreground"
+                : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
             }`}
           >
-            <Star className="h-4 w-4" />
+            <Star className="h-4 w-4 shrink-0" />
             Избранное
           </Link>
         </nav>
@@ -236,13 +224,13 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
         {/* Named Collections */}
         <div>
           <div className="mb-1.5 flex items-center justify-between px-3">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <span className="text-xs font-medium text-muted-foreground">
               Подборки
             </span>
             <button
               type="button"
               onClick={() => setCollModalOpen(true)}
-              className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
               title="Новая подборка"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -253,9 +241,9 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
               <button
                 type="button"
                 onClick={() => setCollModalOpen(true)}
-                className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-xs text-muted-foreground hover:bg-muted/70 hover:text-foreground transition-colors"
               >
-                <FolderHeart className="h-3.5 w-3.5" /> Создать подборку...
+                <FolderHeart className="h-3.5 w-3.5" /> Создать подборку
               </button>
             ) : (
               collections.map((c) => {
@@ -264,7 +252,7 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
                   <div
                     key={c.id}
                     className={`group flex items-center justify-between rounded-lg px-2 py-1.5 text-sm transition-colors ${
-                      active ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:bg-accent/60"
+                      active ? "bg-accent font-medium text-accent-foreground" : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
                     }`}
                   >
                     <Link
@@ -289,7 +277,7 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
                       >
                         <Pencil className="h-3 w-3" />
                       </button>
-                      <span className="text-[11px] text-muted-foreground min-w-[14px] text-right">{c.item_count}</span>
+                      <span className="text-[11px] tabular-nums text-muted-foreground min-w-[14px] text-right">{c.item_count}</span>
                     </div>
                   </div>
                 );
@@ -301,13 +289,13 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
         {/* Shared Groups */}
         <div>
           <div className="mb-1.5 flex items-center justify-between px-3">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <span className="text-xs font-medium text-muted-foreground">
               Общие группы
             </span>
             <button
               type="button"
               onClick={() => setCreateOpen(true)}
-              className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
               title="Новая группа"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -315,7 +303,7 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
           </div>
           <div className="space-y-1">
             {groups.length === 0 ? (
-              <p className="px-3 text-xs text-muted-foreground">Пока нет групп. Создайте первую!</p>
+              <p className="px-3 text-xs text-muted-foreground">Пока нет групп</p>
             ) : (
               groups.map((g) => {
                 const active = pathname === `/groups/${g.id}`;
@@ -325,7 +313,7 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
                     href={`/groups/${g.id}`}
                     onClick={() => setMobileOpen(false)}
                     className={`flex items-center justify-between rounded-lg px-3 py-2 text-sm transition-colors ${
-                      active ? "bg-accent font-medium text-foreground" : "text-muted-foreground hover:bg-accent/60"
+                      active ? "bg-accent font-medium text-accent-foreground" : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
                     }`}
                   >
                     <span className="flex min-w-0 items-center gap-2 truncate">
@@ -341,19 +329,19 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
         </div>
       </div>
 
-      <div className="space-y-3 border-t border-border dark:border-border/50 pt-4 mt-4">
+      <div className="space-y-3 border-t border-border pt-4 mt-4">
         <InstallPwaButton compact />
-        <div className="rounded-xl border border-border dark:border-border/50 bg-muted/40 dark:bg-muted/30 p-3">
+        <div className="rounded-lg border border-border bg-muted/50 p-3">
           <div className="mb-1.5 flex items-center justify-between text-xs">
             <span className="flex items-center gap-1.5 font-medium">
               <HardDrive className="h-3.5 w-3.5 text-primary" /> Память
             </span>
-            <span className="text-muted-foreground">{usedPct}%</span>
+            <span className="tabular-nums text-muted-foreground">{usedPct}%</span>
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
             <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${usedPct}%` }} />
           </div>
-          <p className="mt-1.5 text-[11px] text-muted-foreground">
+          <p className="mt-1.5 text-[11px] tabular-nums text-muted-foreground">
             {formatBytes(user.storage_used_bytes)} / {formatBytes(user.storage_quota_bytes)}
           </p>
         </div>
@@ -374,16 +362,16 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
   return (
     <div className="flex min-h-screen bg-background">
       {/* Desktop sidebar */}
-      <aside className="hidden w-64 shrink-0 border-r border-border dark:border-border/50 bg-card md:block">
+      <aside className="hidden sticky top-0 h-screen w-64 shrink-0 border-r border-border bg-card md:block">
         {sidebarContent}
       </aside>
 
       {/* Mobile header & drawer */}
       <div className="flex flex-1 flex-col min-w-0">
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-border dark:border-border/50 bg-card/90 backdrop-blur-md px-4 py-3 md:hidden">
+        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-border bg-card/90 backdrop-blur-md px-4 py-3 md:hidden">
           <Link href="/" className="flex items-center gap-2 font-semibold">
-            <Inbox className="h-4 w-4 text-primary" />
-            <span>DropVault</span>
+            <BrandMark className="h-7 w-7" />
+            <span className="text-sm font-semibold">DropVault</span>
           </Link>
           <div className="flex items-center gap-1">
             <Button
@@ -393,18 +381,10 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
               onClick={toggleNotifications}
               title="Уведомления"
             >
-              {notifEnabled ? <Bell className="h-4 w-4 text-primary" /> : <BellOff className="h-4 w-4" />}
+              {notifEnabled ? <Bell className="h-4 w-4 text-primary" /> : <BellOff className="h-4 w-4 text-muted-foreground" />}
             </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-              title="Тема"
-            >
-              {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </Button>
-            <Button type="button" variant="ghost" size="icon" onClick={() => setMobileOpen(!mobileOpen)}>
+            <ThemeToggle />
+            <Button type="button" variant="ghost" size="icon" onClick={() => setMobileOpen(!mobileOpen)} aria-label="Меню">
               {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
             </Button>
           </div>
@@ -413,7 +393,7 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
         {mobileOpen && (
           <div className="fixed inset-0 z-50 flex md:hidden">
             <div className="w-72 bg-card border-r border-border">{sidebarContent}</div>
-            <div className="flex-1 bg-black/50" onClick={() => setMobileOpen(false)} />
+            <div className="flex-1 bg-black/50 backdrop-blur-xs" onClick={() => setMobileOpen(false)} />
           </div>
         )}
 

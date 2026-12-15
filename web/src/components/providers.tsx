@@ -19,7 +19,7 @@ interface CachedQueryEntry {
 function ThemeColorSync() {
   const { resolvedTheme } = useTheme();
   React.useEffect(() => {
-    const color = resolvedTheme === "light" ? "#F6F6F8" : "#09090B";
+    const color = resolvedTheme === "light" ? "#F3F4F2" : "#0E1113";
     document.documentElement.style.colorScheme = resolvedTheme === "light" ? "light" : "dark";
     const metas = document.querySelectorAll('meta[name="theme-color"]');
     if (metas.length === 0) {

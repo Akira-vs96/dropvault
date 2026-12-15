@@ -176,8 +176,9 @@ export function GroupClientPage() {
               {liveConnected && (
                 <span
                   title="Мгновенная синхронизация активна"
-                  className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-500"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/25 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400"
                 >
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
                   <Wifi className="h-3 w-3" /> Live
                 </span>
               )}
@@ -303,10 +304,10 @@ export function GroupClientPage() {
                 key={gf.id}
                 type="button"
                 onClick={() => setMediaFilter(gf.id)}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                   mediaFilter === gf.id
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-secondary text-secondary-foreground hover:bg-accent"
+                    ? "bg-primary text-primary-foreground shadow-sm"
+                    : "border border-border bg-card text-muted-foreground hover:bg-muted/70 hover:text-foreground"
                 }`}
               >
                 {gf.label}
@@ -316,7 +317,7 @@ export function GroupClientPage() {
         </div>
 
         {items.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-border p-12 text-center">
+          <div className="surface-card border-dashed p-12 text-center">
             <Share2 className="mx-auto mb-2 h-6 w-6 text-muted-foreground" />
             <p className="text-sm font-medium">This shared group is empty</p>
             <p className="mt-1 text-xs text-muted-foreground">
