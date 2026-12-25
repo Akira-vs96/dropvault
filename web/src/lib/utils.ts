@@ -13,7 +13,9 @@ export function formatBytes(bytes: number | null | undefined): string {
 }
 
 export function formatRelativeTime(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime();
+  // Normalize naive UTC timestamps (e.g. from SQLite) by appending 'Z'
+  const normalized = /[Zz]|[+-]\d{2}:\d{2}$/.test(iso) ? iso : `${iso}Z`;
+  const diff = Date.now() - new Date(normalized).getTime();
   const mins = Math.floor(diff / 60000);
   if (mins < 1) return "только что";
   if (mins < 60) return `${mins} мин назад`;
@@ -21,7 +23,7 @@ export function formatRelativeTime(iso: string): string {
   if (hrs < 24) return `${hrs} ч назад`;
   const days = Math.floor(hrs / 24);
   if (days < 7) return `${days} дн назад`;
-  return new Date(iso).toLocaleDateString("ru-RU");
+  return new Date(normalized).toLocaleDateString("ru-RU");
 }
 
 export function looksLikeUrl(value: string): boolean {

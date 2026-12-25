@@ -667,20 +667,20 @@ export function ItemCard({
           </div>
         )}
 
-        <div className="mt-3 flex items-center justify-between border-t border-border/80 dark:border-border/40 pt-2.5">
-          <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground truncate">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/80 dark:border-border/40 pt-2.5">
+          <span className="inline-flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
             <UserIcon className="h-3 w-3 shrink-0" />
-            {item.guest_author_name ? `${item.guest_author_name} (Guest)` : item.author_name || "You"}
+            <span className="truncate">{item.guest_author_name ? `${item.guest_author_name} (Гость)` : item.author_name || "Вы"}</span>
           </span>
 
-          <div className="flex items-center gap-0.5">
+          <div className="flex flex-wrap items-center gap-0.5 ml-auto">
             {!isProtected && item.type === "link" && item.content && (
-              <Button type="button" variant="ghost" size="icon" onClick={() => setQrOpen(true)} title="QR-код ссылки">
+              <Button type="button" variant="ghost" size="icon" className="h-7 w-7" onClick={() => setQrOpen(true)} title="QR-код ссылки" aria-label="QR-код ссылки">
                 <QrCode className="h-3.5 w-3.5" />
               </Button>
             )}
             {!isProtected && item.type !== "file" && (
-              <Button type="button" variant="ghost" size="icon" onClick={handleCopy} title="Копировать">
+              <Button type="button" variant="ghost" size="icon" className="h-7 w-7" onClick={handleCopy} title="Копировать" aria-label="Копировать">
                 {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
               </Button>
             )}
@@ -690,7 +690,8 @@ export function ItemCard({
               size="sm"
               onClick={() => setCommentsOpen(!commentsOpen)}
               title="Комментарии"
-              className={`h-8 px-2 gap-1 text-[11px] ${commentsOpen ? "bg-accent text-foreground" : "text-muted-foreground"}`}
+              aria-label="Комментарии"
+              className={`h-7 px-1.5 gap-1 text-[11px] ${commentsOpen ? "bg-accent text-foreground" : "text-muted-foreground"}`}
             >
               <MessageSquare className="h-3.5 w-3.5" />
               {(item.comment_count ?? 0) > 0 && <span>{item.comment_count}</span>}
@@ -700,8 +701,10 @@ export function ItemCard({
                 type="button"
                 variant="ghost"
                 size="icon"
+                className="h-7 w-7"
                 onClick={toggleFavorite}
                 title={item.is_favorite ? "Убрать из избранного" : "В избранное"}
+                aria-label={item.is_favorite ? "Убрать из избранного" : "В избранное"}
               >
                 <Star className={`h-3.5 w-3.5 ${item.is_favorite ? "fill-amber-400 text-amber-400" : ""}`} />
               </Button>
@@ -711,8 +714,10 @@ export function ItemCard({
                 type="button"
                 variant="ghost"
                 size="icon"
+                className="h-7 w-7"
                 onClick={() => setCollPickerOpen(true)}
                 title="Добавить в подборку"
+                aria-label="Добавить в подборку"
               >
                 <FolderPlus className="h-3.5 w-3.5" />
               </Button>
@@ -722,6 +727,7 @@ export function ItemCard({
                 type="button"
                 variant="ghost"
                 size="icon"
+                className="h-7 w-7"
                 onClick={async () => {
                   await api.removeItemFromCollection(activeCollectionId, item.id);
                   toast.success("Убрано из подборки");
@@ -729,6 +735,7 @@ export function ItemCard({
                   onChanged();
                 }}
                 title="Убрать из подборки"
+                aria-label="Убрать из подборки"
               >
                 <FolderMinus className="h-3.5 w-3.5 text-muted-foreground" />
               </Button>
@@ -737,10 +744,10 @@ export function ItemCard({
               <>
                 {!isProtected && (
                   <>
-                    <Button type="button" variant="ghost" size="icon" onClick={() => setEditing(!editing)} title="Редактировать">
+                    <Button type="button" variant="ghost" size="icon" className="h-7 w-7" onClick={() => setEditing(!editing)} title="Редактировать" aria-label="Редактировать">
                       <Pencil className="h-3.5 w-3.5" />
                     </Button>
-                    <Button type="button" variant="ghost" size="icon" onClick={togglePin} title="Закрепить">
+                    <Button type="button" variant="ghost" size="icon" className="h-7 w-7" onClick={togglePin} title="Закрепить" aria-label="Закрепить">
                       <Pin className={`h-3.5 w-3.5 ${item.is_pinned ? "text-primary" : ""}`} />
                     </Button>
                   </>
@@ -751,7 +758,8 @@ export function ItemCard({
                   size={confirmDelete ? "sm" : "icon"}
                   onClick={handleDelete}
                   title="Удалить"
-                  className={confirmDelete ? "h-7 px-2 text-xs" : "hover:text-destructive"}
+                  aria-label="Удалить"
+                  className={confirmDelete ? "h-7 px-2 text-xs" : "h-7 w-7 hover:text-destructive"}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   {confirmDelete && <span>Удалить?</span>}

@@ -36,6 +36,17 @@ function ThemeColorSync() {
   return null;
 }
 
+function ThemedToaster() {
+  const { resolvedTheme } = useTheme();
+  return (
+    <Toaster
+      richColors
+      position="bottom-right"
+      theme={resolvedTheme === "light" ? "light" : "dark"}
+    />
+  );
+}
+
 export function Providers({ children }: { children: React.ReactNode }) {
   const [queryClient] = React.useState(
     () =>
@@ -127,7 +138,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
           <ServerWakeBanner />
           <ProtectedPreviewProvider>{children}</ProtectedPreviewProvider>
         </ErrorBoundary>
-        <Toaster richColors position="bottom-right" />
+        <ThemedToaster />
       </QueryClientProvider>
     </ThemeProvider>
   );

@@ -252,6 +252,9 @@ export function ProtectedPreviewProvider({ children }: { children: React.ReactNo
       {preview && (
         <>
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={preview.title || preview.file_name || "Просмотр"}
             className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4 backdrop-blur-md print:hidden"
             onContextMenu={(e) => {
               if (isStrictProtected) e.preventDefault();
@@ -330,7 +333,7 @@ export function ProtectedPreviewProvider({ children }: { children: React.ReactNo
                   </h3>
                 </div>
 
-                <Button type="button" variant="ghost" size="icon" onClick={() => doClose()}>
+                <Button type="button" variant="ghost" size="icon" onClick={() => doClose()} aria-label="Закрыть">
                   <X className="h-4 w-4" />
                 </Button>
               </div>

@@ -30,6 +30,8 @@ describe("utils", () => {
   it("formats relative times in Russian", () => {
     const now = Date.now();
     expect(formatRelativeTime(new Date(now - 10_000).toISOString())).toBe("только что");
+    // Naive UTC ISO string without trailing 'Z'
+    expect(formatRelativeTime(new Date(now - 10_000).toISOString().replace(/Z$/, ""))).toBe("только что");
     expect(formatRelativeTime(new Date(now - 5 * 60_000).toISOString())).toBe("5 мин назад");
     expect(formatRelativeTime(new Date(now - 2 * 60 * 60_000).toISOString())).toBe("2 ч назад");
     expect(formatRelativeTime(new Date(now - 3 * 24 * 60 * 60_000).toISOString())).toBe("3 дн назад");

@@ -7,8 +7,8 @@ const manrope = Manrope({ subsets: ["latin", "cyrillic"], variable: "--font-sans
 const mono = JetBrains_Mono({ subsets: ["latin", "cyrillic"], variable: "--font-mono" });
 
 export const metadata: Metadata = {
-  title: "DropVault — Instant Cross-Device Drop & Sync",
-  description: "Share notes, links with OpenGraph previews, and files across Desktop, iPhone, Android, and Guest Groups.",
+  title: "DropVault — Мгновенный обмен заметками, ссылками и файлами",
+  description: "Личный Vault, подборки, одноразовый просмотр и гостевые группы на компьютере, iPhone и Android.",
   manifest: "/manifest.json",
   icons: {
     icon: [
