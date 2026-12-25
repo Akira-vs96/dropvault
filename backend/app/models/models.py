@@ -200,6 +200,8 @@ class ItemView(Base):
         UniqueConstraint("item_id", "user_id", name="uq_item_views_item_user"),
         UniqueConstraint("item_id", "guest_viewer_id", name="uq_item_views_item_guest"),
         Index("ix_item_views_item_id", item_id),
+        Index("ix_item_views_user_id", user_id),
+        Index("ix_item_views_guest_viewer_id", guest_viewer_id),
     )
 
 
@@ -283,6 +285,7 @@ class ItemReaction(Base):
     __table_args__ = (
         UniqueConstraint("item_id", "user_id", "emoji", name="uq_item_reaction"),
         Index("ix_item_reactions_item_id", item_id),
+        Index("ix_item_reactions_user_id", user_id),
     )
 
 
@@ -302,7 +305,10 @@ class ItemComment(Base):
         DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now()
     )
 
-    __table_args__ = (Index("ix_item_comments_item_created", item_id, created_at),)
+    __table_args__ = (
+        Index("ix_item_comments_item_created", item_id, created_at),
+        Index("ix_item_comments_user_id", user_id),
+    )
 
 
 class PushSubscription(Base):

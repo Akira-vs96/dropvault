@@ -1,5 +1,6 @@
+from datetime import datetime, timezone
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
@@ -14,35 +15,59 @@ from app.schemas.schemas import (
     GroupResponse,
     GroupUpdateRequest,
 )
+from app.services.storage import delete_object_async
 
 router = APIRouter(prefix="/api/groups", tags=["groups"])
 
 
-async def _serialize_group(db: AsyncSession, group: Group, my_role: str | None) -> GroupResponse:
-    m_count = (
-        await db.execute(select(func.count(GroupMember.id)).where(GroupMember.group_id == group.id))
-    ).scalar_one()
-    i_count = (
-        await db.execute(select(func.count(Item.id)).where(Item.group_id == group.id))
-    ).scalar_one()
-    return GroupResponse(
-        id=group.id,
-        name=group.name,
-        description=group.description,
-        owner_id=group.owner_id,
-        visibility=group.visibility,
-        allow_save=group.allow_save,
-        allow_download=group.allow_download,
-        has_pin=bool(group.pin_hash),
-        invite_token=group.invite_token,
-        default_invite_role=group.default_invite_role,
-        public_token=group.public_token,
-        my_role=my_role,
-        member_count=m_count,
-        item_count=i_count,
-        created_at=group.created_at,
-        updated_at=group.updated_at,
+async def _serialize_groups(db: AsyncSession, rows: list[tuple[Group, str | None]]) -> list[GroupResponse]:
+    if not rows:
+        return []
+    group_ids = [g.id for g, _ in rows]
+    now = datetime.now(timezone.utc)
+
+    m_res = await db.execute(
+        select(GroupMember.group_id, func.count(GroupMember.id))
+        .where(GroupMember.group_id.in_(group_ids))
+        .group_by(GroupMember.group_id)
     )
+    member_counts: dict[uuid.UUID, int] = dict(m_res.all())
+
+    i_res = await db.execute(
+        select(Item.group_id, func.count(Item.id))
+        .where(
+            Item.group_id.in_(group_ids),
+            or_(Item.expires_at.is_(None), Item.expires_at > now),
+        )
+        .group_by(Item.group_id)
+    )
+    item_counts: dict[uuid.UUID, int] = dict(i_res.all())
+
+    return [
+        GroupResponse(
+            id=group.id,
+            name=group.name,
+            description=group.description,
+            owner_id=group.owner_id,
+            visibility=group.visibility,
+            allow_save=group.allow_save,
+            allow_download=group.allow_download,
+            has_pin=bool(group.pin_hash),
+            invite_token=group.invite_token,
+            default_invite_role=group.default_invite_role,
+            public_token=group.public_token,
+            my_role=my_role,
+            member_count=member_counts.get(group.id, 0),
+            item_count=item_counts.get(group.id, 0),
+            created_at=group.created_at,
+            updated_at=group.updated_at,
+        )
+        for group, my_role in rows
+    ]
+
+
+async def _serialize_group(db: AsyncSession, group: Group, my_role: str | None) -> GroupResponse:
+    return (await _serialize_groups(db, [(group, my_role)]))[0]
 
 
 @router.get("", response_model=list[GroupResponse])
@@ -57,10 +82,8 @@ async def list_groups(
         .order_by(Group.created_at.desc())
     )
     res = await db.execute(stmt)
-    out: list[GroupResponse] = []
-    for grp, role in res.all():
-        out.append(await _serialize_group(db, grp, role))
-    return out
+    rows = [(grp, role) for grp, role in res.all()]
+    return await _serialize_groups(db, rows)
 
 
 @router.post("", response_model=GroupResponse, status_code=status.HTTP_201_CREATED)
@@ -134,12 +157,37 @@ async def update_group(
 @router.delete("/{group_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_group(
     group_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     group, _ = await require_group_member(db, group_id, current_user.id, min_roles=("owner",))
+
+    # Reclaim storage quota & schedule async R2 cleanup for all file items in this group
+    files_res = await db.execute(
+        select(Item.file_key, Item.file_size, Item.owner_id).where(
+            Item.group_id == group.id,
+            Item.file_key.is_not(None),
+        )
+    )
+    file_keys: list[str] = []
+    reclaim_by_owner: dict[uuid.UUID, int] = {}
+    for file_key, file_size, owner_id in files_res.all():
+        if file_key:
+            file_keys.append(file_key)
+        if file_size and owner_id:
+            reclaim_by_owner[owner_id] = reclaim_by_owner.get(owner_id, 0) + file_size
+
+    if reclaim_by_owner:
+        owners_res = await db.execute(select(User).where(User.id.in_(reclaim_by_owner.keys())))
+        for owner in owners_res.scalars().all():
+            owner.storage_used_bytes = max(0, owner.storage_used_bytes - reclaim_by_owner[owner.id])
+
     await db.delete(group)
     await db.commit()
+
+    for fk in file_keys:
+        background_tasks.add_task(delete_object_async, fk)
 
 
 @router.post("/{group_id}/regenerate-invite", response_model=GroupResponse)

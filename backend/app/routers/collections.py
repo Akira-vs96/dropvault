@@ -1,15 +1,17 @@
+from datetime import datetime, timezone
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.deps import (
     ensure_can_access_item,
     get_current_user,
-    purge_expired_items,
+    is_item_expired,
+    purge_expired_items_bg,
     serialize_items,
 )
-from app.models.models import Collection, CollectionItem, Group, Item, User
+from app.models.models import Collection, CollectionItem, Group, GroupMember, Item, User
 from app.schemas.schemas import (
     CollectionCreateRequest,
     CollectionResponse,
@@ -48,7 +50,28 @@ async def list_collections(
     res = await db.execute(
         select(Collection).where(Collection.owner_id == current_user.id).order_by(Collection.created_at.asc())
     )
-    return [await _serialize_collection(db, c) for c in res.scalars().all()]
+    collections = list(res.scalars().all())
+    if not collections:
+        return []
+
+    coll_ids = [c.id for c in collections]
+    cnt_res = await db.execute(
+        select(CollectionItem.collection_id, func.count(CollectionItem.item_id))
+        .where(CollectionItem.collection_id.in_(coll_ids))
+        .group_by(CollectionItem.collection_id)
+    )
+    counts: dict[uuid.UUID, int] = dict(cnt_res.all())
+
+    return [
+        CollectionResponse(
+            id=c.id,
+            name=c.name,
+            color=c.color,
+            item_count=counts.get(c.id, 0),
+            created_at=c.created_at,
+        )
+        for c in collections
+    ]
 
 
 @router.post("", response_model=CollectionResponse, status_code=status.HTTP_201_CREATED)
@@ -99,31 +122,53 @@ async def delete_collection(
 @router.get("/{collection_id}/items", response_model=list[ItemResponse])
 async def list_collection_items(
     collection_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    await purge_expired_items(db)
+    background_tasks.add_task(purge_expired_items_bg)
     coll = await _get_owned_collection(db, collection_id, current_user.id)
+    now = datetime.now(timezone.utc)
     stmt = (
         select(Item)
         .join(CollectionItem, CollectionItem.item_id == Item.id)
-        .where(CollectionItem.collection_id == coll.id)
+        .where(
+            CollectionItem.collection_id == coll.id,
+            or_(Item.expires_at.is_(None), Item.expires_at > now),
+        )
         .order_by(CollectionItem.added_at.desc())
     )
     res = await db.execute(stmt)
+    items = list(res.scalars().all())
+    if not items:
+        return []
+
+    group_ids = {it.group_id for it in items if it.group_id is not None}
+    allowed_groups: dict[uuid.UUID, bool] = {}
+    if group_ids:
+        g_res = await db.execute(
+            select(GroupMember.group_id, Group.allow_save)
+            .join(Group, Group.id == GroupMember.group_id)
+            .where(
+                GroupMember.user_id == current_user.id,
+                GroupMember.group_id.in_(group_ids),
+            )
+        )
+        allowed_groups = dict(g_res.all())
+
     accessible: list[Item] = []
-    for it in res.scalars().all():
-        try:
-            await ensure_can_access_item(db, it, current_user)
-            if it.view_once or it.pin_hash or it.max_views is not None:
-                continue
-            if it.group_id is not None:
-                grp = await db.get(Group, it.group_id)
-                if grp and not grp.allow_save:
-                    continue
-            accessible.append(it)
-        except HTTPException:
+    for it in items:
+        if it.view_once or it.pin_hash or it.max_views is not None:
             continue
+        if it.group_id is None:
+            if it.owner_id != current_user.id:
+                continue
+        else:
+            allow_save = allowed_groups.get(it.group_id)
+            if not allow_save:
+                continue
+        accessible.append(it)
+
     return await serialize_items(db, accessible, current_user.id)
 
 
@@ -136,7 +181,7 @@ async def add_item_to_collection(
 ):
     coll = await _get_owned_collection(db, collection_id, current_user.id)
     item = await db.get(Item, item_id)
-    if not item:
+    if not item or is_item_expired(item):
         raise HTTPException(status_code=404, detail="Item not found")
     await ensure_can_access_item(db, item, current_user)
 
