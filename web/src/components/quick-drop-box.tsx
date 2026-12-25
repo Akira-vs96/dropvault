@@ -84,6 +84,8 @@ export function QuickDropBox({ groupId = null, publicToken = null, groupPin = nu
   const mediaRecorderRef = React.useRef<MediaRecorder | null>(null);
   const recordChunksRef = React.useRef<BlobPart[]>([]);
   const recordTimerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
+  const recordStreamRef = React.useRef<MediaStream | null>(null);
+  const pendingFilesRef = React.useRef<StagedFile[]>([]);
 
   const docInputRef = React.useRef<HTMLInputElement>(null);
   const mediaInputRef = React.useRef<HTMLInputElement>(null);
@@ -91,16 +93,20 @@ export function QuickDropBox({ groupId = null, publicToken = null, groupPin = nu
   const detectedUrl = looksLikeUrl(text);
 
   React.useEffect(() => {
-    return () => {
-      pendingFiles.forEach((pf) => {
-        if (pf.previewUrl) URL.revokeObjectURL(pf.previewUrl);
-      });
-    };
+    pendingFilesRef.current = pendingFiles;
   }, [pendingFiles]);
 
   React.useEffect(() => {
     return () => {
+      pendingFilesRef.current.forEach((pf) => {
+        if (pf.previewUrl) URL.revokeObjectURL(pf.previewUrl);
+      });
       if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        mediaRecorderRef.current.onstop = null;
+        mediaRecorderRef.current.stop();
+      }
+      recordStreamRef.current?.getTracks().forEach((t) => t.stop());
     };
   }, []);
 
@@ -138,6 +144,7 @@ export function QuickDropBox({ groupId = null, publicToken = null, groupPin = nu
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recordStreamRef.current = stream;
       const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
         ? "audio/webm;codecs=opus"
         : MediaRecorder.isTypeSupported("audio/mp4")
@@ -151,6 +158,7 @@ export function QuickDropBox({ groupId = null, publicToken = null, groupPin = nu
       };
       recorder.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
+        recordStreamRef.current = null;
         const ext = mimeType.includes("mp4") ? "m4a" : "webm";
         const cleanMime = mimeType.split(";")[0];
         const blob = new Blob(recordChunksRef.current, { type: cleanMime });
@@ -310,6 +318,8 @@ export function QuickDropBox({ groupId = null, publicToken = null, groupPin = nu
             group_id: groupId,
             tags,
             view_once: viewOnce,
+            view_once_duration_sec: viewOnce ? viewOnceDurationSec : undefined,
+            view_once_after_audio: viewOnce ? viewOnceAfterAudio : false,
             pin: pin.trim() || undefined,
             max_views: viewOnce ? undefined : maxViews ?? undefined,
             expires_in_minutes: expMins,

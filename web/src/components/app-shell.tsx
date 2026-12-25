@@ -113,6 +113,20 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
 
   const usedPct = Math.min(100, Math.round((user.storage_used_bytes / Math.max(1, user.storage_quota_bytes)) * 100));
 
+  React.useEffect(() => {
+    if (!createOpen && !collModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setCreateOpen(false);
+        setCollModalOpen(false);
+        setEditingColl(null);
+        setCollName("");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [createOpen, collModalOpen]);
+
   async function handleCreateGroup(e: React.FormEvent) {
     e.preventDefault();
     if (!newName.trim()) return;
@@ -402,8 +416,18 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
 
       {/* Create Group Modal */}
       {createOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <form onSubmit={handleCreateGroup} className="surface-card w-full max-w-md space-y-4 p-6">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Создать общую группу"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onClick={() => setCreateOpen(false)}
+        >
+          <form
+            onSubmit={handleCreateGroup}
+            onClick={(e) => e.stopPropagation()}
+            className="surface-card w-full max-w-md space-y-4 p-6"
+          >
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-semibold">Создать общую группу</h2>
               <Button type="button" variant="ghost" size="icon" onClick={() => setCreateOpen(false)}>
@@ -492,8 +516,22 @@ export function AppShell({ user, groups, onRefreshGroups, children }: AppShellPr
 
       {/* Create / Edit Collection Modal */}
       {collModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <form onSubmit={handleSaveCollection} className="surface-card w-full max-w-sm space-y-4 p-6">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={editingColl ? "Редактировать подборку" : "Новая подборка"}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onClick={() => {
+            setCollModalOpen(false);
+            setEditingColl(null);
+            setCollName("");
+          }}
+        >
+          <form
+            onSubmit={handleSaveCollection}
+            onClick={(e) => e.stopPropagation()}
+            className="surface-card w-full max-w-sm space-y-4 p-6"
+          >
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold">
                 {editingColl ? "Редактировать подборку" : "Новая подборка"}

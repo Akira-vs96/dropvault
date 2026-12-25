@@ -17,14 +17,35 @@ interface QrModalProps {
 export function QrModal({ open, onClose, title, url, subtitle }: QrModalProps) {
   const [copied, setCopied] = React.useState(false);
   const canvasWrapRef = React.useRef<HTMLDivElement>(null);
+  const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  React.useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
   async function copyUrl() {
-    await navigator.clipboard.writeText(url);
-    setCopied(true);
-    toast.success("Ссылка скопирована");
-    setTimeout(() => setCopied(false), 1500);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      toast.success("Ссылка скопирована");
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 1500);
+    } catch {
+      toast.error("Не удалось скопировать ссылку");
+    }
   }
 
   function downloadQr() {
@@ -39,6 +60,9 @@ export function QrModal({ open, onClose, title, url, subtitle }: QrModalProps) {
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
       onClick={onClose}
     >
@@ -53,7 +77,7 @@ export function QrModal({ open, onClose, title, url, subtitle }: QrModalProps) {
             </h3>
             {subtitle && <p className="text-xs text-muted-foreground mt-0.5">{subtitle}</p>}
           </div>
-          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={onClose}>
+          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={onClose} aria-label="Закрыть">
             <X className="h-4 w-4" />
           </Button>
         </div>

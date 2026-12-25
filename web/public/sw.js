@@ -1,4 +1,3 @@
-const CACHE_NAME = "dropvault-v2";
 const SHARE_CACHE = "dropvault-share-v1";
 
 self.addEventListener("install", () => {
@@ -57,9 +56,13 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Only handle same-origin GET requests and never intercept API/SSE/R2 calls
   if (event.request.method !== "GET") return;
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith("/api/")) return;
+
   event.respondWith(
-    fetch(event.request).catch(() => caches.match(event.request))
+    fetch(event.request).catch(() => caches.match(event.request).then((cached) => cached || Response.error()))
   );
 });
 

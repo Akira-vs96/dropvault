@@ -33,15 +33,23 @@ export function GroupSettingsModal({
   const memberInviteUrl = `${origin}/join/${group.invite_token}`;
   const isOwner = group.my_role === "owner";
 
+  React.useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
   async function setVisibility(vis: GroupVisibility) {
     if (!isOwner) return;
     setBusy(true);
     try {
       await api.updateGroup(group.id, { visibility: vis });
-      toast.success(`Visibility set to ${vis.replace("_", " ")}`);
+      toast.success(`Режим доступа обновлён`);
       onUpdated();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to update visibility");
+      toast.error(err instanceof Error ? err.message : "Не удалось обновить режим доступа");
     } finally {
       setBusy(false);
     }
@@ -54,31 +62,44 @@ export function GroupSettingsModal({
     try {
       await api.inviteMember(group.id, { identifier: inviteIdent.trim(), role: inviteRole });
       setInviteIdent("");
-      toast.success("Member added");
+      toast.success("Участник добавлен");
       onUpdated();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Invite failed");
+      toast.error(err instanceof Error ? err.message : "Не удалось добавить участника");
     } finally {
       setBusy(false);
     }
   }
 
   async function copyText(text: string, label: string) {
-    await navigator.clipboard.writeText(text);
-    toast.success(`${label} copied`);
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success(`${label} скопирована`);
+    } catch {
+      toast.error("Не удалось скопировать");
+    }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border bg-card p-6 shadow-2xl space-y-6">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${group.name} — Доступ и участники`}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      onClick={onClose}
+    >
+      <div
+        className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border bg-card p-6 shadow-2xl space-y-6"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-lg font-semibold">{group.name} — Access & Sharing</h2>
+            <h2 className="text-lg font-semibold">{group.name} — Доступ и участники</h2>
             <p className="text-xs text-muted-foreground">
-              Control private member permissions or open guest access without registration.
+              Настройте права участников или откройте гостевой доступ без регистрации.
             </p>
           </div>
-          <Button type="button" variant="ghost" size="icon" onClick={onClose}>
+          <Button type="button" variant="ghost" size="icon" onClick={onClose} aria-label="Закрыть">
             <X className="h-4 w-4" />
           </Button>
         </div>

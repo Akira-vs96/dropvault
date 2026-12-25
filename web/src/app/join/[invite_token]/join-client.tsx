@@ -29,11 +29,11 @@ export function JoinClientPage() {
     api
       .joinByInviteToken(inviteToken)
       .then((grp) => {
-        toast.success(`Joined "${grp.name}"!`);
+        toast.success(`Вы присоединились к «${grp.name}»`);
         router.replace(`/groups/${grp.id}`);
       })
       .catch((err) => {
-        setError(err instanceof Error ? err.message : "Invalid or expired invite link");
+        setError(err instanceof Error ? err.message : "Недействительная или устаревшая ссылка-приглашение");
       });
   }, [inviteToken, router]);
 
@@ -42,10 +42,10 @@ export function JoinClientPage() {
       <div className="flex min-h-screen items-center justify-center p-4 bg-background">
         <div className="surface-card max-w-sm space-y-4 p-6 text-center">
           <Users className="mx-auto h-8 w-8 text-destructive" />
-          <h1 className="text-lg font-semibold">Cannot Join Group</h1>
+          <h1 className="text-lg font-semibold">Не удалось войти в группу</h1>
           <p className="text-xs text-muted-foreground">{error}</p>
           <Link href="/">
-            <Button>Back to Vault</Button>
+            <Button>Вернуться в Vault</Button>
           </Link>
         </div>
       </div>
@@ -55,7 +55,7 @@ export function JoinClientPage() {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-3">
       <Loader2 className="h-6 w-6 animate-spin text-primary" />
-      <p className="text-sm text-muted-foreground">Joining shared group...</p>
+      <p className="text-sm text-muted-foreground">Вход в общую группу...</p>
     </div>
   );
 }
