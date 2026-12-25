@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 import secrets
 from typing import Any
 from argon2 import PasswordHasher
-from argon2.exceptions import VerifyMismatchError
+from argon2.exceptions import Argon2Error, InvalidHashError
 import jwt
 from app.core.config import get_settings
 
@@ -17,7 +17,7 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, password_hash: str) -> bool:
     try:
         return ph.verify(password_hash, password)
-    except VerifyMismatchError:
+    except (Argon2Error, InvalidHashError, ValueError):
         return False
 
 
