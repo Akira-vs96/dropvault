@@ -1,13 +1,13 @@
 "use client";
 
 import * as React from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, KeyRound, Loader2, Lock, QrCode, UploadCloud, Wifi } from "lucide-react";
 import { BrandMark } from "@/components/brand-mark";
 import { ItemCard } from "@/components/item-card";
-import { QrModal } from "@/components/qr-modal";
 import { QuickDropBox } from "@/components/quick-drop-box";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +15,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { useRealtimeSync } from "@/lib/use-realtime";
+
+const QrModal = dynamic(() => import("@/components/qr-modal").then((m) => m.QrModal), {
+  ssr: false,
+});
 
 export function PublicGroupClientPage() {
   const params = useParams<{ public_token: string }>();
@@ -88,12 +92,12 @@ export function PublicGroupClientPage() {
       <div className="flex min-h-screen flex-col items-center justify-center p-4 text-center bg-background">
         <div className="surface-card max-w-md space-y-4 p-8">
           <Lock className="mx-auto h-8 w-8 text-muted-foreground" />
-          <h1 className="text-lg font-semibold">This group is private or unavailable</h1>
+          <h1 className="text-lg font-semibold">Группа недоступна или приватная</h1>
           <p className="text-xs text-muted-foreground">
-            The owner set this group to Private or regenerated the guest link. Sign in if you are a member.
+            Владелец ограничил доступ или обновил гостевую ссылку. Войдите в аккаунт, если вы участник.
           </p>
           <Link href="/login">
-            <Button className="mt-2">Sign in to DropVault</Button>
+            <Button className="mt-2">Войти в DropVault</Button>
           </Link>
         </div>
       </div>
@@ -160,11 +164,11 @@ export function PublicGroupClientPage() {
         )}
 
         {group.items.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-border p-12 text-center">
-            <p className="text-sm font-medium">No drops in this group yet</p>
+          <div className="surface-card border-dashed p-12 text-center space-y-2">
+            <p className="text-sm font-medium">В этой группе пока нет записей</p>
             {canDrop && (
-              <p className="mt-1 text-xs text-muted-foreground">
-                Drop a file, link, or note above — no account required!
+              <p className="text-xs text-muted-foreground">
+                Отправьте файл, ссылку или заметку выше — регистрация не требуется.
               </p>
             )}
           </div>
@@ -186,13 +190,15 @@ export function PublicGroupClientPage() {
         )}
       </main>
 
-      <QrModal
-        open={qrOpen}
-        onClose={() => setQrOpen(false)}
-        title={`QR-код: ${group.name}`}
-        url={pageUrl}
-        subtitle="Быстрое открытие группы без регистрации"
-      />
+      {qrOpen && (
+        <QrModal
+          open={qrOpen}
+          onClose={() => setQrOpen(false)}
+          title={`QR-код: ${group.name}`}
+          url={pageUrl}
+          subtitle="Быстрое открытие группы без регистрации"
+        />
+      )}
     </div>
   );
 }

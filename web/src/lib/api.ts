@@ -23,11 +23,88 @@ const REFRESH_KEY = "dropvault_refresh_token";
 export const RQ_CACHE_KEY = "dropvault_rq_cache_v1";
 const VIEWER_ID_KEY = "dropvault_viewer_id";
 
+const TRANSIENT_STATUSES = new Set([502, 503, 504]);
+const WAKE_BANNER_DELAY_MS = 2500;
+
+export class ApiError extends Error {
+  status: number;
+  isTransient: boolean;
+
+  constructor(message: string, status: number, isTransient = false) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.isTransient = isTransient;
+  }
+}
+
+// Slow-request / Render cold-start indicator store
+let activeRequests = 0;
+let waking = false;
+let wakeTimer: ReturnType<typeof setTimeout> | null = null;
+const wakeListeners = new Set<(isWaking: boolean) => void>();
+
+function notifyWakeListeners() {
+  wakeListeners.forEach((cb) => cb(waking));
+}
+
+function beginTrackedRequest() {
+  activeRequests += 1;
+  if (activeRequests === 1 && !waking && !wakeTimer) {
+    wakeTimer = setTimeout(() => {
+      wakeTimer = null;
+      if (activeRequests > 0) {
+        waking = true;
+        notifyWakeListeners();
+      }
+    }, WAKE_BANNER_DELAY_MS);
+  }
+}
+
+function endTrackedRequest() {
+  activeRequests = Math.max(0, activeRequests - 1);
+  if (activeRequests === 0) {
+    if (wakeTimer) {
+      clearTimeout(wakeTimer);
+      wakeTimer = null;
+    }
+    if (waking) {
+      waking = false;
+      notifyWakeListeners();
+    }
+  }
+}
+
+export function subscribeServerWaking(listener: (isWaking: boolean) => void): () => void {
+  wakeListeners.add(listener);
+  listener(waking);
+  return () => {
+    wakeListeners.delete(listener);
+  };
+}
+
+export function _resetWakeTrackerForTests() {
+  activeRequests = 0;
+  waking = false;
+  if (wakeTimer) {
+    clearTimeout(wakeTimer);
+    wakeTimer = null;
+  }
+  notifyWakeListeners();
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function getGuestViewerId(): string | null {
   if (typeof window === "undefined") return null;
   let id = localStorage.getItem(VIEWER_ID_KEY);
   if (!id) {
-    id = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `g_${Math.random().toString(36).slice(2)}_${Date.now()}`;
+    id =
+      typeof crypto !== "undefined" && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `g_${Math.random().toString(36).slice(2)}_${Date.now()}`;
     localStorage.setItem(VIEWER_ID_KEY, id);
   }
   return id;
@@ -65,8 +142,12 @@ async function refreshAccessToken(): Promise<string | null> {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ refresh_token: refresh }),
       });
-      if (!res.ok) {
+      if (res.status === 401 || res.status === 403) {
         clearStoredTokens();
+        return null;
+      }
+      if (!res.ok) {
+        // Do NOT log users out on transient 502/503/504 Render cold starts
         return null;
       }
       const data: TokenResponse = await res.json();
@@ -81,6 +162,37 @@ async function refreshAccessToken(): Promise<string | null> {
   return refreshPromise;
 }
 
+async function fetchWithRetry(url: string, init: RequestInit, path: string): Promise<Response> {
+  const method = (init.method || "GET").toUpperCase();
+  const isIdempotent = method === "GET" || method === "HEAD";
+  const isAuthBootstrap = path === "/api/auth/login" || path === "/api/auth/register";
+  const maxRetries = isIdempotent ? 2 : isAuthBootstrap ? 1 : 0;
+
+  let attempt = 0;
+  while (true) {
+    try {
+      const res = await fetch(url, init);
+      if (TRANSIENT_STATUSES.has(res.status) && attempt < maxRetries) {
+        attempt += 1;
+        await sleep(attempt === 1 ? 1500 : 3000);
+        continue;
+      }
+      return res;
+    } catch {
+      if (isIdempotent && attempt < maxRetries) {
+        attempt += 1;
+        await sleep(attempt === 1 ? 1500 : 3000);
+        continue;
+      }
+      throw new ApiError(
+        "Не удалось связаться с сервером. Возможно, он просыпается после паузы.",
+        0,
+        true
+      );
+    }
+  }
+}
+
 export async function apiFetch<T>(path: string, init: RequestInit = {}, auth = true): Promise<T> {
   const headers = new Headers(init.headers);
   if (!(init.body instanceof FormData) && !headers.has("Content-Type")) {
@@ -91,25 +203,44 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}, auth = t
     if (access) headers.set("Authorization", `Bearer ${access}`);
   }
 
-  let res = await fetch(`${API_BASE}${path}`, { ...init, headers });
-  if (res.status === 401 && auth) {
-    const newToken = await refreshAccessToken();
-    if (newToken) {
-      headers.set("Authorization", `Bearer ${newToken}`);
-      res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  beginTrackedRequest();
+  try {
+    let res = await fetchWithRetry(`${API_BASE}${path}`, { ...init, headers }, path);
+    if (res.status === 401 && auth) {
+      const newToken = await refreshAccessToken();
+      if (newToken) {
+        headers.set("Authorization", `Bearer ${newToken}`);
+        res = await fetchWithRetry(`${API_BASE}${path}`, { ...init, headers }, path);
+      }
     }
-  }
 
-  if (!res.ok) {
-    let detail = `Request failed (${res.status})`;
-    try {
-      const err = await res.json();
-      if (err?.detail) detail = typeof err.detail === "string" ? err.detail : JSON.stringify(err.detail);
-    } catch {}
-    throw new Error(detail);
+    if (!res.ok) {
+      if (TRANSIENT_STATUSES.has(res.status)) {
+        throw new ApiError(
+          "Сервер просыпается после паузы. Повторите через несколько секунд.",
+          res.status,
+          true
+        );
+      }
+      if (res.status === 429) {
+        throw new ApiError(
+          "Слишком много запросов. Подождите немного и попробуйте снова.",
+          429,
+          false
+        );
+      }
+      let detail = `Ошибка запроса (${res.status})`;
+      try {
+        const err = await res.json();
+        if (err?.detail) detail = typeof err.detail === "string" ? err.detail : JSON.stringify(err.detail);
+      } catch {}
+      throw new ApiError(detail, res.status, false);
+    }
+    if (res.status === 204) return undefined as T;
+    return res.json();
+  } finally {
+    endTrackedRequest();
   }
-  if (res.status === 204) return undefined as T;
-  return res.json();
 }
 
 export const api = {

@@ -21,6 +21,8 @@ async def _sse_generator(request: Request, channels: list[str]):
                 break
             try:
                 frame = await asyncio.wait_for(q.get(), timeout=25.0)
+                if frame is None:
+                    break
                 yield frame
             except asyncio.TimeoutError:
                 yield ": ping\n\n"
@@ -35,6 +37,11 @@ async def stream_events(
     group_id: uuid.UUID | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
 ):
+    if not realtime_hub.can_accept():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Realtime stream capacity reached, please retry shortly",
+        )
     user_id_str = decode_token(token, expected_type="access")
     if not user_id_str:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
@@ -66,6 +73,11 @@ async def stream_public_events(
     pin: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
 ):
+    if not realtime_hub.can_accept():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Realtime stream capacity reached, please retry shortly",
+        )
     group = await _get_public_group(db, public_token)
     check_group_pin(group, pin)
     return StreamingResponse(

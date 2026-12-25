@@ -1,5 +1,6 @@
 import os
 os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///./test_dropvault.db"
+os.environ["ENVIRONMENT"] = "test"
 
 import pytest
 import pytest_asyncio
@@ -276,7 +277,7 @@ async def test_full_dropvault_flows():
                 "type": "file",
                 "scope": "group",
                 "group_id": grp_id,
-                "file_key": "groups/test/doc.pdf",
+                "file_key": f"groups/{grp_id}/doc.pdf",
                 "file_name": "doc.pdf",
                 "file_mime": "application/pdf",
                 "file_size": 1024,

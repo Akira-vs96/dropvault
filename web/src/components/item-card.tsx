@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import dynamic from "next/dynamic";
 import {
   Check,
   Clock,
@@ -31,7 +32,6 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { QrModal } from "@/components/qr-modal";
 import { useProtectedPreview } from "@/components/protected-preview-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -39,7 +39,11 @@ import { Input } from "@/components/ui/input";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { Item } from "@/lib/types";
-import { formatBytes, formatRelativeTime } from "@/lib/utils";
+import { formatBytes, formatRelativeTime, isSafeHttpUrl } from "@/lib/utils";
+
+const QrModal = dynamic(() => import("@/components/qr-modal").then((m) => m.QrModal), {
+  ssr: false,
+});
 
 interface ItemCardProps {
   item: Item;
@@ -110,6 +114,17 @@ export function ItemCard({
   const qc = useQueryClient();
   const [copied, setCopied] = React.useState(false);
   const [confirmDelete, setConfirmDelete] = React.useState(false);
+  const [ogImageFailed, setOgImageFailed] = React.useState(false);
+  const [faviconFailed, setFaviconFailed] = React.useState(false);
+  const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const deleteTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current);
+    };
+  }, []);
   const [editing, setEditing] = React.useState(false);
   const [editTitle, setEditTitle] = React.useState(item.title || "");
   const [editContent, setEditContent] = React.useState(item.content || "");
@@ -153,10 +168,15 @@ export function ItemCard({
   async function handleCopy() {
     const val = item.content || item.file_name || item.title || "";
     if (!val) return;
-    await navigator.clipboard.writeText(val);
-    setCopied(true);
-    toast.success("Скопировано в буфер");
-    setTimeout(() => setCopied(false), 1500);
+    try {
+      await navigator.clipboard.writeText(val);
+      setCopied(true);
+      toast.success("Скопировано в буфер");
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 1500);
+    } catch {
+      toast.error("Не удалось скопировать в буфер");
+    }
   }
 
   async function handleDownload() {
@@ -305,7 +325,8 @@ export function ItemCard({
   async function handleDelete() {
     if (!confirmDelete) {
       setConfirmDelete(true);
-      setTimeout(() => setConfirmDelete(false), 3000);
+      if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current);
+      deleteTimerRef.current = setTimeout(() => setConfirmDelete(false), 3000);
       return;
     }
     try {
@@ -507,23 +528,29 @@ export function ItemCard({
 
               {item.type === "link" && item.content && (
                 <a
-                  href={item.content}
+                  href={isSafeHttpUrl(item.content) ? item.content : "#"}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="block rounded-lg border border-border bg-muted/40 p-2.5 space-y-2 hover:border-primary/50 transition-colors"
                 >
-                  {item.og_image && (
+                  {item.og_image && isSafeHttpUrl(item.og_image) && !ogImageFailed && (
                     <img
                       src={item.og_image}
-                      alt={item.og_title || "Link preview"}
+                      alt={item.og_title || "Превью ссылки"}
+                      onError={() => setOgImageFailed(true)}
                       className="h-32 w-full rounded-lg border border-border object-cover"
                     />
                   )}
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
                       <span className="flex items-center gap-1.5 truncate">
-                        {item.og_favicon ? (
-                          <img src={item.og_favicon} alt="" className="h-3.5 w-3.5 rounded-sm shrink-0" />
+                        {item.og_favicon && isSafeHttpUrl(item.og_favicon) && !faviconFailed ? (
+                          <img
+                            src={item.og_favicon}
+                            alt=""
+                            onError={() => setFaviconFailed(true)}
+                            className="h-3.5 w-3.5 rounded-sm shrink-0"
+                          />
                         ) : (
                           <Globe className="h-3.5 w-3.5 shrink-0" />
                         )}
@@ -640,20 +667,20 @@ export function ItemCard({
           </div>
         )}
 
-        <div className="mt-3 flex items-center justify-between border-t border-border/80 dark:border-border/40 pt-2.5">
-          <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground truncate">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/80 dark:border-border/40 pt-2.5">
+          <span className="inline-flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
             <UserIcon className="h-3 w-3 shrink-0" />
-            {item.guest_author_name ? `${item.guest_author_name} (Guest)` : item.author_name || "You"}
+            <span className="truncate">{item.guest_author_name ? `${item.guest_author_name} (Гость)` : item.author_name || "Вы"}</span>
           </span>
 
-          <div className="flex items-center gap-0.5">
+          <div className="flex flex-wrap items-center gap-0.5 ml-auto">
             {!isProtected && item.type === "link" && item.content && (
-              <Button type="button" variant="ghost" size="icon" onClick={() => setQrOpen(true)} title="QR-код ссылки">
+              <Button type="button" variant="ghost" size="icon" className="h-7 w-7" onClick={() => setQrOpen(true)} title="QR-код ссылки" aria-label="QR-код ссылки">
                 <QrCode className="h-3.5 w-3.5" />
               </Button>
             )}
             {!isProtected && item.type !== "file" && (
-              <Button type="button" variant="ghost" size="icon" onClick={handleCopy} title="Копировать">
+              <Button type="button" variant="ghost" size="icon" className="h-7 w-7" onClick={handleCopy} title="Копировать" aria-label="Копировать">
                 {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
               </Button>
             )}
@@ -663,7 +690,8 @@ export function ItemCard({
               size="sm"
               onClick={() => setCommentsOpen(!commentsOpen)}
               title="Комментарии"
-              className={`h-8 px-2 gap-1 text-[11px] ${commentsOpen ? "bg-accent text-foreground" : "text-muted-foreground"}`}
+              aria-label="Комментарии"
+              className={`h-7 px-1.5 gap-1 text-[11px] ${commentsOpen ? "bg-accent text-foreground" : "text-muted-foreground"}`}
             >
               <MessageSquare className="h-3.5 w-3.5" />
               {(item.comment_count ?? 0) > 0 && <span>{item.comment_count}</span>}
@@ -673,8 +701,10 @@ export function ItemCard({
                 type="button"
                 variant="ghost"
                 size="icon"
+                className="h-7 w-7"
                 onClick={toggleFavorite}
                 title={item.is_favorite ? "Убрать из избранного" : "В избранное"}
+                aria-label={item.is_favorite ? "Убрать из избранного" : "В избранное"}
               >
                 <Star className={`h-3.5 w-3.5 ${item.is_favorite ? "fill-amber-400 text-amber-400" : ""}`} />
               </Button>
@@ -684,8 +714,10 @@ export function ItemCard({
                 type="button"
                 variant="ghost"
                 size="icon"
+                className="h-7 w-7"
                 onClick={() => setCollPickerOpen(true)}
                 title="Добавить в подборку"
+                aria-label="Добавить в подборку"
               >
                 <FolderPlus className="h-3.5 w-3.5" />
               </Button>
@@ -695,6 +727,7 @@ export function ItemCard({
                 type="button"
                 variant="ghost"
                 size="icon"
+                className="h-7 w-7"
                 onClick={async () => {
                   await api.removeItemFromCollection(activeCollectionId, item.id);
                   toast.success("Убрано из подборки");
@@ -702,6 +735,7 @@ export function ItemCard({
                   onChanged();
                 }}
                 title="Убрать из подборки"
+                aria-label="Убрать из подборки"
               >
                 <FolderMinus className="h-3.5 w-3.5 text-muted-foreground" />
               </Button>
@@ -710,10 +744,10 @@ export function ItemCard({
               <>
                 {!isProtected && (
                   <>
-                    <Button type="button" variant="ghost" size="icon" onClick={() => setEditing(!editing)} title="Редактировать">
+                    <Button type="button" variant="ghost" size="icon" className="h-7 w-7" onClick={() => setEditing(!editing)} title="Редактировать" aria-label="Редактировать">
                       <Pencil className="h-3.5 w-3.5" />
                     </Button>
-                    <Button type="button" variant="ghost" size="icon" onClick={togglePin} title="Закрепить">
+                    <Button type="button" variant="ghost" size="icon" className="h-7 w-7" onClick={togglePin} title="Закрепить" aria-label="Закрепить">
                       <Pin className={`h-3.5 w-3.5 ${item.is_pinned ? "text-primary" : ""}`} />
                     </Button>
                   </>
@@ -724,7 +758,8 @@ export function ItemCard({
                   size={confirmDelete ? "sm" : "icon"}
                   onClick={handleDelete}
                   title="Удалить"
-                  className={confirmDelete ? "h-7 px-2 text-xs" : "hover:text-destructive"}
+                  aria-label="Удалить"
+                  className={confirmDelete ? "h-7 px-2 text-xs" : "h-7 w-7 hover:text-destructive"}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   {confirmDelete && <span>Удалить?</span>}
@@ -889,7 +924,7 @@ export function ItemCard({
       )}
 
       {/* QR Code Modal for Links */}
-      {item.type === "link" && item.content && (
+      {qrOpen && item.type === "link" && item.content && (
         <QrModal
           open={qrOpen}
           onClose={() => setQrOpen(false)}

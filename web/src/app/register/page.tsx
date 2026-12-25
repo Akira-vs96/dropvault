@@ -48,7 +48,7 @@ export default function RegisterPage() {
         display_name: displayName.trim() || undefined,
       });
       setStoredTokens(res.access_token, res.refresh_token);
-      toast.success("Account created!");
+      toast.success("Аккаунт создан!");
       const pendingJoin = sessionStorage.getItem("dropvault_pending_join");
       if (pendingJoin) {
         sessionStorage.removeItem("dropvault_pending_join");
@@ -57,7 +57,7 @@ export default function RegisterPage() {
         router.push("/");
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Registration failed");
+      toast.error(err instanceof Error ? err.message : "Не удалось создать аккаунт");
     } finally {
       setLoading(false);
     }

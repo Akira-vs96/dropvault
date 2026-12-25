@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from typing import Literal
+from urllib.parse import urlparse
 import uuid
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query, status
 from sqlalchemy import or_, select
@@ -9,6 +10,7 @@ from app.core.database import AsyncSessionLocal, get_db
 from app.core.deps import (
     ensure_can_access_item,
     get_current_user,
+    is_item_expired,
     purge_expired_items_bg,
     remove_item_with_storage,
     require_group_member,
@@ -35,10 +37,18 @@ from app.services.storage import (
     build_file_key,
     create_presigned_download_url,
     create_presigned_upload_url,
+    delete_object_async,
+    validate_file_key,
 )
 
 router = APIRouter(prefix="/api", tags=["items"])
 settings = get_settings()
+
+
+def _validate_link_url(url: str) -> None:
+    parsed = urlparse(url.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise HTTPException(status_code=400, detail="Link URL must start with http:// or https://")
 
 
 async def _enrich_opengraph_bg(item_id: uuid.UUID, url: str) -> None:
@@ -155,23 +165,31 @@ async def list_items(
         stmt = stmt.where(Item.is_pinned == pinned)
     if q and q.strip():
         pattern = f"%{q.strip()}%"
+        not_protected = (
+            Item.view_once.is_(False) & Item.pin_hash.is_(None) & Item.max_views.is_(None)
+        )
         stmt = stmt.where(
             or_(
                 Item.title.ilike(pattern),
-                Item.content.ilike(pattern),
-                Item.og_title.ilike(pattern),
-                Item.og_description.ilike(pattern),
                 Item.file_name.ilike(pattern),
+                not_protected & Item.content.ilike(pattern),
+                not_protected & Item.og_title.ilike(pattern),
+                not_protected & Item.og_description.ilike(pattern),
             )
         )
 
-    stmt = stmt.order_by(Item.is_pinned.desc(), Item.created_at.desc()).offset(offset).limit(limit)
-    res = await db.execute(stmt)
-    items = list(res.scalars().all())
-
-    if tag and tag.strip():
-        t_low = tag.strip().lower()
-        items = [it for it in items if any(t.lower() == t_low for t in (it.tags or []))]
+    stmt = stmt.order_by(Item.is_pinned.desc(), Item.created_at.desc())
+    tag_filter = tag.strip().lower() if tag and tag.strip() else None
+    if not tag_filter:
+        stmt = stmt.offset(offset).limit(limit)
+        res = await db.execute(stmt)
+        items = list(res.scalars().all())
+    else:
+        res = await db.execute(stmt)
+        matched = [
+            it for it in res.scalars().all() if any(t.lower() == tag_filter for t in (it.tags or []))
+        ]
+        items = matched[offset : offset + limit]
 
     return await serialize_items(db, items, current_user.id)
 
@@ -200,8 +218,21 @@ async def create_item(
 
     if payload.type in ("text", "link") and not (payload.content and payload.content.strip()):
         raise HTTPException(status_code=400, detail="Content is required for text and link items")
-    if payload.type == "file" and not payload.file_key:
-        raise HTTPException(status_code=400, detail="file_key is required for file items")
+    if payload.type == "link" and payload.content:
+        _validate_link_url(payload.content)
+    if payload.type == "file":
+        if not payload.file_key:
+            raise HTTPException(status_code=400, detail="file_key is required for file items")
+        expected_prefix = f"groups/{payload.group_id}" if payload.group_id else f"users/{current_user.id}"
+        if not validate_file_key(payload.file_key, expected_prefix):
+            raise HTTPException(status_code=403, detail="Invalid file_key for target scope")
+        if payload.file_size and payload.file_size > settings.MAX_FILE_SIZE_BYTES:
+            raise HTTPException(status_code=413, detail="File exceeds 100 MB limit")
+        if (
+            payload.file_size
+            and current_user.storage_used_bytes + payload.file_size > current_user.storage_quota_bytes
+        ):
+            raise HTTPException(status_code=413, detail="Personal storage quota exceeded")
 
     clean_tags = list(dict.fromkeys(t.strip().lstrip("#") for t in payload.tags if t.strip()))[:20]
     expires_at = (
@@ -218,10 +249,10 @@ async def create_item(
         type=payload.type,
         title=payload.title.strip() if payload.title else None,
         content=payload.content.strip() if payload.content else None,
-        file_key=payload.file_key,
-        file_name=payload.file_name,
-        file_mime=payload.file_mime,
-        file_size=payload.file_size,
+        file_key=payload.file_key if payload.type == "file" else None,
+        file_name=payload.file_name if payload.type == "file" else None,
+        file_mime=payload.file_mime if payload.type == "file" else None,
+        file_size=payload.file_size if payload.type == "file" else None,
         tags=clean_tags,
         is_pinned=payload.is_pinned,
         view_once=payload.view_once,
@@ -274,7 +305,7 @@ async def update_item(
     db: AsyncSession = Depends(get_db),
 ):
     item = await db.get(Item, item_id)
-    if not item:
+    if not item or is_item_expired(item):
         raise HTTPException(status_code=404, detail="Item not found")
 
     role = await ensure_can_access_item(db, item, current_user)
@@ -284,7 +315,12 @@ async def update_item(
     if payload.title is not None:
         item.title = payload.title.strip() or None
     if payload.content is not None:
-        item.content = payload.content.strip()
+        cleaned_content = payload.content.strip()
+        if item.type == "link":
+            if not cleaned_content:
+                raise HTTPException(status_code=400, detail="Link URL cannot be empty")
+            _validate_link_url(cleaned_content)
+        item.content = cleaned_content
     if payload.tags is not None:
         item.tags = list(dict.fromkeys(t.strip().lstrip("#") for t in payload.tags if t.strip()))[:20]
     if payload.is_pinned is not None:
@@ -304,28 +340,70 @@ async def update_item(
 @router.post("/items/bulk-delete")
 async def bulk_delete_items(
     payload: BulkDeleteRequest,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     res = await db.execute(select(Item).where(Item.id.in_(payload.item_ids)))
     items = list(res.scalars().all())
+    if not items:
+        return {"deleted": 0}
+
+    group_ids = {it.group_id for it in items if it.group_id is not None}
+    roles_by_group: dict[uuid.UUID, str] = {}
+    groups_by_id: dict[uuid.UUID, Group] = {}
+    if group_ids:
+        gm_res = await db.execute(
+            select(GroupMember.group_id, GroupMember.role).where(
+                GroupMember.group_id.in_(group_ids),
+                GroupMember.user_id == current_user.id,
+            )
+        )
+        roles_by_group = dict(gm_res.all())
+        g_res = await db.execute(select(Group).where(Group.id.in_(group_ids)))
+        groups_by_id = {g.id: g for g in g_res.scalars().all()}
+
     deleted = 0
+    reclaim_by_owner: dict[uuid.UUID, int] = {}
+    file_keys_to_delete: list[str] = []
     events_to_emit: list[tuple[uuid.UUID | None, uuid.UUID | None, uuid.UUID]] = []
+
     for item in items:
-        try:
-            role = await ensure_can_access_item(db, item, current_user)
-            if role == "viewer":
+        if item.group_id is None:
+            if item.owner_id != current_user.id:
                 continue
-            events_to_emit.append((item.group_id, item.owner_id, item.id))
-            await remove_item_with_storage(db, item)
-            deleted += 1
-        except HTTPException:
+            role = "owner"
+        else:
+            role = roles_by_group.get(item.group_id, "")
+            if not role:
+                continue
+            if item.owner_id == current_user.id and role == "viewer":
+                role = "owner"
+        if role == "viewer":
             continue
+
+        if item.file_key:
+            file_keys_to_delete.append(item.file_key)
+            if item.file_size and item.owner_id:
+                reclaim_by_owner[item.owner_id] = reclaim_by_owner.get(item.owner_id, 0) + item.file_size
+        events_to_emit.append((item.group_id, item.owner_id, item.id))
+        await db.delete(item)
+        deleted += 1
+
+    if reclaim_by_owner:
+        owners_res = await db.execute(select(User).where(User.id.in_(reclaim_by_owner.keys())))
+        for owner in owners_res.scalars().all():
+            owner.storage_used_bytes = max(0, owner.storage_used_bytes - reclaim_by_owner[owner.id])
+
     await db.commit()
+
+    for fk in file_keys_to_delete:
+        background_tasks.add_task(delete_object_async, fk)
+
     for g_id, o_id, i_id in events_to_emit:
         if g_id:
             realtime_hub.publish(f"group:{g_id}", "item_deleted", {"item_id": str(i_id)})
-            grp = await db.get(Group, g_id)
+            grp = groups_by_id.get(g_id)
             if grp and grp.visibility != "private":
                 realtime_hub.publish(f"public:{grp.public_token}", "item_deleted", {"item_id": str(i_id)})
         elif o_id:
@@ -367,7 +445,7 @@ async def get_download_url(
     db: AsyncSession = Depends(get_db),
 ):
     item = await db.get(Item, item_id)
-    if not item:
+    if not item or is_item_expired(item):
         raise HTTPException(status_code=404, detail="Item not found")
     await ensure_can_access_item(db, item, current_user)
     if item.view_once or item.pin_hash or item.max_views is not None:
@@ -393,7 +471,7 @@ async def reveal_item(
     db: AsyncSession = Depends(get_db),
 ):
     item = await db.get(Item, item_id)
-    if not item:
+    if not item or is_item_expired(item):
         raise HTTPException(status_code=404, detail="Item not found or already burned")
     await ensure_can_access_item(db, item, current_user)
     g_id, o_id, i_id = item.group_id, item.owner_id, item.id

@@ -9,9 +9,20 @@ from app.core.database import AsyncSessionLocal, get_db
 from app.core.security import decode_token, verify_password
 from app.models.models import Favorite, Group, GroupMember, Item, ItemComment, ItemReaction, ItemView, User
 from app.schemas.schemas import ItemResponse, ItemRevealResponse, ReactionSummary
-from app.services.storage import create_presigned_download_url, delete_object
+from app.services.storage import create_presigned_download_url, delete_object_async
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def is_item_expired(item: Item, now: datetime | None = None) -> bool:
+    """Safely check item expiration across timezone-aware (Postgres) and naive (SQLite) datetimes."""
+    if item.expires_at is None:
+        return False
+    ref = now or datetime.now(timezone.utc)
+    exp = item.expires_at
+    if exp.tzinfo is None:
+        exp = exp.replace(tzinfo=timezone.utc)
+    return exp <= ref
 
 
 async def get_current_user(
@@ -217,8 +228,11 @@ async def serialize_items(
 
 
 async def _delayed_delete_r2(file_key: str, delay_seconds: int = 3600) -> None:
-    await asyncio.sleep(delay_seconds)
-    delete_object(file_key)
+    try:
+        await asyncio.sleep(delay_seconds)
+        await delete_object_async(file_key)
+    except asyncio.CancelledError:
+        return
 
 
 async def reveal_and_maybe_burn_item(
@@ -399,9 +413,9 @@ async def reveal_and_maybe_burn_item(
 
 
 async def remove_item_with_storage(db: AsyncSession, item: Item) -> None:
-    """Delete an item's R2 object, reclaim storage quota, and delete the DB row."""
+    """Delete an item's R2 object asynchronously, reclaim storage quota, and delete the DB row."""
     if item.file_key:
-        delete_object(item.file_key)
+        await delete_object_async(item.file_key)
         if item.file_size and item.owner_id:
             owner = await db.get(User, item.owner_id)
             if owner:
@@ -410,15 +424,30 @@ async def remove_item_with_storage(db: AsyncSession, item: Item) -> None:
 
 
 async def purge_expired_items(db: AsyncSession) -> int:
-    """Delete any expired drops and reclaim R2 storage & user quota."""
+    """Delete any expired drops and reclaim R2 storage & user quota in batched queries."""
     now = datetime.now(timezone.utc)
     res = await db.execute(select(Item).where(Item.expires_at.is_not(None), Item.expires_at <= now))
     expired = list(res.scalars().all())
     if not expired:
         return 0
+
+    reclaim_by_owner: dict[uuid.UUID, int] = {}
+    file_keys: list[str] = []
     for item in expired:
-        await remove_item_with_storage(db, item)
+        if item.file_key:
+            file_keys.append(item.file_key)
+            if item.file_size and item.owner_id:
+                reclaim_by_owner[item.owner_id] = reclaim_by_owner.get(item.owner_id, 0) + item.file_size
+        await db.delete(item)
+
+    if reclaim_by_owner:
+        owners_res = await db.execute(select(User).where(User.id.in_(reclaim_by_owner.keys())))
+        for owner in owners_res.scalars().all():
+            owner.storage_used_bytes = max(0, owner.storage_used_bytes - reclaim_by_owner[owner.id])
+
     await db.commit()
+    for fk in file_keys:
+        await delete_object_async(fk)
     return len(expired)
 
 

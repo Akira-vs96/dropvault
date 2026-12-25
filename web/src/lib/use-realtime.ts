@@ -21,23 +21,26 @@ export function useRealtimeSync({
 }: RealtimeOptions) {
   const qc = useQueryClient();
   const [connected, setConnected] = React.useState(false);
+  const onSyncRef = React.useRef(onSync);
 
   React.useEffect(() => {
-    let url = "";
-    if (publicToken) {
-      const qs = groupPin ? `?pin=${encodeURIComponent(groupPin)}` : "";
-      url = `${API_BASE}/api/public/groups/${publicToken}/events${qs}`;
-    } else {
-      const { access } = getStoredTokens();
-      if (!access) return;
-      const qs = new URLSearchParams({ token: access });
-      if (groupId) qs.set("group_id", groupId);
-      url = `${API_BASE}/api/events/stream?${qs.toString()}`;
-    }
+    onSyncRef.current = onSync;
+  }, [onSync]);
 
-    const es = new EventSource(url);
-    es.addEventListener("connected", () => setConnected(true));
-    es.onerror = () => setConnected(false);
+  React.useEffect(() => {
+    let es: EventSource | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let cancelled = false;
+    let consecutiveErrors = 0;
+
+    const events = [
+      "item_created",
+      "item_updated",
+      "item_deleted",
+      "reaction_updated",
+      "comment_created",
+      "comment_deleted",
+    ];
 
     const handleRefresh = (ev?: MessageEvent) => {
       if (ev?.data) {
@@ -64,24 +67,53 @@ export function useRealtimeSync({
       qc.invalidateQueries({ queryKey: ["collections"] });
       qc.invalidateQueries({ queryKey: ["groups"] });
       qc.invalidateQueries({ queryKey: ["me"] });
-      onSync?.();
+      onSyncRef.current?.();
     };
 
-    const events = [
-      "item_created",
-      "item_updated",
-      "item_deleted",
-      "reaction_updated",
-      "comment_created",
-      "comment_deleted",
-    ];
-    events.forEach((evt) => es.addEventListener(evt, handleRefresh as EventListener));
+    const connect = () => {
+      if (cancelled) return;
+      let url = "";
+      if (publicToken) {
+        const qs = groupPin ? `?pin=${encodeURIComponent(groupPin)}` : "";
+        url = `${API_BASE}/api/public/groups/${publicToken}/events${qs}`;
+      } else {
+        const { access } = getStoredTokens();
+        if (!access) return;
+        const qs = new URLSearchParams({ token: access });
+        if (groupId) qs.set("group_id", groupId);
+        url = `${API_BASE}/api/events/stream?${qs.toString()}`;
+      }
+
+      es = new EventSource(url);
+      es.addEventListener("connected", () => {
+        consecutiveErrors = 0;
+        setConnected(true);
+      });
+      es.onerror = () => {
+        setConnected(false);
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= 3) {
+          es?.close();
+          es = null;
+          if (!cancelled) {
+            const delayMs = Math.min(30_000, 3_000 * 2 ** Math.min(consecutiveErrors - 3, 3));
+            reconnectTimer = setTimeout(connect, delayMs);
+          }
+        }
+      };
+
+      events.forEach((evt) => es?.addEventListener(evt, handleRefresh as EventListener));
+    };
+
+    connect();
 
     return () => {
+      cancelled = true;
       setConnected(false);
-      es.close();
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      es?.close();
     };
-  }, [groupId, publicToken, groupPin, currentUserId, qc, onSync]);
+  }, [groupId, publicToken, groupPin, currentUserId, qc]);
 
   return connected;
 }

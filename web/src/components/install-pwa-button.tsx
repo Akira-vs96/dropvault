@@ -49,7 +49,7 @@ export function InstallPwaButton({ compact = false }: { compact?: boolean }) {
       const res = await deferredPrompt.userChoice;
       if (res.outcome === "accepted") {
         setInstalled(true);
-        toast.success("DropVault installed!");
+        toast.success("DropVault установлен!");
       }
       setDeferredPrompt(null);
     } else if (isIos) {
@@ -66,7 +66,7 @@ export function InstallPwaButton({ compact = false }: { compact?: boolean }) {
       className="w-full justify-center gap-1.5 text-xs"
     >
       <Download className="h-3.5 w-3.5 text-primary" />
-      Install App
+      Установить приложение
     </Button>
   );
 }

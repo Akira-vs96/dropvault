@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import dynamic from "next/dynamic";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -11,6 +12,7 @@ import {
   Loader2,
   Lock,
   QrCode,
+  RotateCcw,
   Search,
   Settings2,
   Share2,
@@ -20,15 +22,22 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/app-shell";
-import { GroupSettingsModal } from "@/components/group-settings-modal";
 import { ItemCard } from "@/components/item-card";
-import { QrModal } from "@/components/qr-modal";
+import { ItemCardSkeletonGrid } from "@/components/item-card-skeleton";
 import { QuickDropBox } from "@/components/quick-drop-box";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { api, getStoredTokens } from "@/lib/api";
+import { api, ApiError, getStoredTokens } from "@/lib/api";
 import { useRealtimeSync } from "@/lib/use-realtime";
+
+const QrModal = dynamic(() => import("@/components/qr-modal").then((m) => m.QrModal), {
+  ssr: false,
+});
+const GroupSettingsModal = dynamic(
+  () => import("@/components/group-settings-modal").then((m) => m.GroupSettingsModal),
+  { ssr: false }
+);
 
 type GroupFilter = "all" | "text" | "link" | "image" | "video" | "audio" | "document" | "protected";
 const GROUP_FILTERS: Array<{ id: GroupFilter; label: string }> = [
@@ -107,6 +116,28 @@ export function GroupClientPage() {
     currentUserId: userQ.data?.id,
   });
 
+  React.useEffect(() => {
+    if (userQ.isError && userQ.error instanceof ApiError && userQ.error.status === 401) {
+      router.replace("/login");
+    }
+  }, [userQ.isError, userQ.error, router]);
+
+  if (userQ.isError && !(userQ.error instanceof ApiError && userQ.error.status === 401)) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background p-4">
+        <div className="surface-card max-w-md space-y-4 p-7 text-center">
+          <p className="text-base font-semibold">Сервер недоступен или просыпается</p>
+          <p className="text-xs text-muted-foreground leading-relaxed">
+            {userQ.error instanceof Error ? userQ.error.message : "Повторите попытку через несколько секунд."}
+          </p>
+          <Button type="button" onClick={() => userQ.refetch()}>
+            <RotateCcw className="h-4 w-4" /> Повторить
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
   if (!userQ.data || groupQ.isLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center">
@@ -118,8 +149,12 @@ export function GroupClientPage() {
   if (!groupQ.data) {
     return (
       <AppShell user={userQ.data} groups={groupsQ.data ?? []} onRefreshGroups={() => qc.invalidateQueries({ queryKey: ["groups"] })}>
-        <div className="rounded-2xl border border-border p-12 text-center">
-          <p className="text-sm font-medium">Group not found or access denied</p>
+        <div className="surface-card p-12 text-center space-y-2">
+          <p className="text-sm font-medium">Группа не найдена или доступ закрыт</p>
+          <p className="text-xs text-muted-foreground">Проверьте ссылку или попросите владельца добавить вас в участники.</p>
+          <Button type="button" size="sm" variant="outline" onClick={() => router.push("/")}>
+            В личный Vault
+          </Button>
         </div>
       </AppShell>
     );
@@ -316,14 +351,43 @@ export function GroupClientPage() {
           </div>
         </div>
 
-        {items.length === 0 ? (
-          <div className="surface-card border-dashed p-12 text-center">
-            <Share2 className="mx-auto mb-2 h-6 w-6 text-muted-foreground" />
-            <p className="text-sm font-medium">This shared group is empty</p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Drop a file, link, or note above — or share the guest/invite link via Access & Members.
-            </p>
-          </div>
+        {itemsQ.isLoading ? (
+          <ItemCardSkeletonGrid count={3} />
+        ) : items.length === 0 ? (
+          (() => {
+            const hasFilters = Boolean(query.trim() || mediaFilter !== "all" || authorFilter);
+            return (
+              <div className="surface-card border-dashed p-12 text-center space-y-3">
+                <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+                  {hasFilters ? <Search className="h-5 w-5" /> : <Share2 className="h-5 w-5" />}
+                </div>
+                <div className="space-y-1">
+                  <p className="text-sm font-medium">
+                    {hasFilters ? "Ничего не найдено" : "В этой группе пока пусто"}
+                  </p>
+                  <p className="mx-auto max-w-sm text-xs text-muted-foreground leading-relaxed">
+                    {hasFilters
+                      ? "Попробуйте изменить запрос или сбросить активные фильтры."
+                      : "Отправьте файл, ссылку или заметку выше — либо поделитесь ссылкой в разделе «Доступ и участники»."}
+                  </p>
+                </div>
+                {hasFilters && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setQuery("");
+                      setMediaFilter("all");
+                      setAuthorFilter("");
+                    }}
+                  >
+                    Сбросить фильтры
+                  </Button>
+                )}
+              </div>
+            );
+          })()
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {items.map((item) => (
@@ -343,13 +407,15 @@ export function GroupClientPage() {
         )}
       </div>
 
-      <QrModal
-        open={qrOpen}
-        onClose={() => setQrOpen(false)}
-        title={`QR-код: ${group.name}`}
-        url={shareUrl}
-        subtitle={group.visibility !== "private" ? "Публичная ссылка (без входа)" : "Ссылка-приглашение для участников"}
-      />
+      {qrOpen && (
+        <QrModal
+          open={qrOpen}
+          onClose={() => setQrOpen(false)}
+          title={`QR-код: ${group.name}`}
+          url={shareUrl}
+          subtitle={group.visibility !== "private" ? "Публичная ссылка (без входа)" : "Ссылка-приглашение для участников"}
+        />
+      )}
 
       {settingsOpen && (
         <GroupSettingsModal

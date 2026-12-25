@@ -13,15 +13,17 @@ export function formatBytes(bytes: number | null | undefined): string {
 }
 
 export function formatRelativeTime(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime();
+  // Normalize naive UTC timestamps (e.g. from SQLite) by appending 'Z'
+  const normalized = /[Zz]|[+-]\d{2}:\d{2}$/.test(iso) ? iso : `${iso}Z`;
+  const diff = Date.now() - new Date(normalized).getTime();
   const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
+  if (mins < 1) return "только что";
+  if (mins < 60) return `${mins} мин назад`;
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
+  if (hrs < 24) return `${hrs} ч назад`;
   const days = Math.floor(hrs / 24);
-  if (days < 7) return `${days}d ago`;
-  return new Date(iso).toLocaleDateString();
+  if (days < 7) return `${days} дн назад`;
+  return new Date(normalized).toLocaleDateString("ru-RU");
 }
 
 export function looksLikeUrl(value: string): boolean {
@@ -29,6 +31,16 @@ export function looksLikeUrl(value: string): boolean {
   if (!trimmed || trimmed.includes("\n") || trimmed.includes(" ")) return false;
   try {
     const u = new URL(trimmed);
+    return u.protocol === "http:" || u.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export function isSafeHttpUrl(value: string | null | undefined): boolean {
+  if (!value) return false;
+  try {
+    const u = new URL(value);
     return u.protocol === "http:" || u.protocol === "https:";
   } catch {
     return false;

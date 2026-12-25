@@ -1,3 +1,4 @@
+import asyncio
 import json
 import uuid
 from pywebpush import WebPushException, webpush
@@ -41,7 +42,8 @@ async def send_group_push_notification(
         stale_subs: list[PushSubscription] = []
         for sub in subs:
             try:
-                webpush(
+                await asyncio.to_thread(
+                    webpush,
                     subscription_info={
                         "endpoint": sub.endpoint,
                         "keys": {"p256dh": sub.p256dh, "auth": sub.auth},

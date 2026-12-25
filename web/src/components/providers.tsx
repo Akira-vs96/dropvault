@@ -4,8 +4,10 @@ import * as React from "react";
 import { QueryClient, QueryClientProvider, type QueryKey } from "@tanstack/react-query";
 import { ThemeProvider, useTheme } from "next-themes";
 import { Toaster } from "sonner";
+import { ErrorBoundary } from "@/components/error-boundary";
 import { ProtectedPreviewProvider } from "@/components/protected-preview-provider";
-import { getStoredTokens, RQ_CACHE_KEY } from "@/lib/api";
+import { ServerWakeBanner } from "@/components/server-wake-banner";
+import { ApiError, getStoredTokens, RQ_CACHE_KEY } from "@/lib/api";
 
 const PERSISTED_ROOT_KEYS = new Set(["me", "groups", "collections", "items", "group", "group-members"]);
 const CACHE_MAX_AGE_MS = 1000 * 60 * 60 * 24; // 24 hours
@@ -34,6 +36,17 @@ function ThemeColorSync() {
   return null;
 }
 
+function ThemedToaster() {
+  const { resolvedTheme } = useTheme();
+  return (
+    <Toaster
+      richColors
+      position="bottom-right"
+      theme={resolvedTheme === "light" ? "light" : "dark"}
+    />
+  );
+}
+
 export function Providers({ children }: { children: React.ReactNode }) {
   const [queryClient] = React.useState(
     () =>
@@ -42,7 +55,12 @@ export function Providers({ children }: { children: React.ReactNode }) {
           queries: {
             staleTime: 15_000,
             gcTime: CACHE_MAX_AGE_MS,
-            retry: 1,
+            retry: (failureCount, error) => {
+              if (error instanceof ApiError && [401, 403, 404, 422].includes(error.status)) {
+                return false;
+              }
+              return failureCount < 1;
+            },
           },
         },
       })
@@ -64,7 +82,6 @@ export function Providers({ children }: { children: React.ReactNode }) {
         const cutoff = Date.now() - CACHE_MAX_AGE_MS;
         for (const entry of entries) {
           if (entry && entry.data !== undefined && entry.dataUpdatedAt > cutoff) {
-            // Only seed if not already populated by a fresh fetch
             if (queryClient.getQueryData(entry.queryKey) === undefined) {
               queryClient.setQueryData(entry.queryKey, entry.data, {
                 updatedAt: entry.dataUpdatedAt,
@@ -117,8 +134,11 @@ export function Providers({ children }: { children: React.ReactNode }) {
     <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
       <ThemeColorSync />
       <QueryClientProvider client={queryClient}>
-        <ProtectedPreviewProvider>{children}</ProtectedPreviewProvider>
-        <Toaster richColors position="bottom-right" />
+        <ErrorBoundary>
+          <ServerWakeBanner />
+          <ProtectedPreviewProvider>{children}</ProtectedPreviewProvider>
+        </ErrorBoundary>
+        <ThemedToaster />
       </QueryClientProvider>
     </ThemeProvider>
   );

@@ -4,14 +4,15 @@ import * as React from "react";
 import { Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckSquare, Loader2, Search, Star, Trash2, Wifi } from "lucide-react";
+import { CheckSquare, Inbox, Loader2, RotateCcw, Search, Star, Trash2, Wifi } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/app-shell";
 import { ItemCard } from "@/components/item-card";
+import { ItemCardSkeletonGrid } from "@/components/item-card-skeleton";
 import { QuickDropBox } from "@/components/quick-drop-box";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { api, getStoredTokens } from "@/lib/api";
+import { api, ApiError, getStoredTokens } from "@/lib/api";
 import { useRealtimeSync } from "@/lib/use-realtime";
 
 type VaultFilter = "all" | "text" | "link" | "image" | "video" | "audio" | "document" | "protected";
@@ -94,10 +95,26 @@ function DashboardInner() {
   const liveConnected = useRealtimeSync({ currentUserId: userQ.data?.id });
 
   React.useEffect(() => {
-    if (userQ.isError) {
+    if (userQ.isError && userQ.error instanceof ApiError && userQ.error.status === 401) {
       router.replace("/login");
     }
-  }, [userQ.isError, router]);
+  }, [userQ.isError, userQ.error, router]);
+
+  if (userQ.isError && !(userQ.error instanceof ApiError && userQ.error.status === 401)) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background p-4">
+        <div className="surface-card max-w-md space-y-4 p-7 text-center">
+          <p className="text-base font-semibold">Сервер недоступен или просыпается</p>
+          <p className="text-xs text-muted-foreground leading-relaxed">
+            {userQ.error instanceof Error ? userQ.error.message : "Повторите попытку через несколько секунд."}
+          </p>
+          <Button type="button" onClick={() => userQ.refetch()}>
+            <RotateCcw className="h-4 w-4" /> Повторить
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   if (!userQ.data) {
     return (
@@ -266,20 +283,56 @@ function DashboardInner() {
         )}
 
         {itemsQ.isLoading ? (
-          <div className="flex justify-center py-12">
-            <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-          </div>
+          <ItemCardSkeletonGrid count={3} />
         ) : items.length === 0 ? (
-          <div className="surface-card p-12 text-center">
-            <p className="text-sm font-medium">Пока пусто</p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {tab === "collection"
-                ? "Нажмите иконку папки на любой записи в Vault или группе (если разрешено), чтобы добавить сюда."
-                : tab === "favorites"
-                  ? "Нажмите звёздочку на любой записи, чтобы добавить её в Избранное."
-                  : "Отправьте текст, ссылку, голосовое или файл выше."}
-            </p>
-          </div>
+          (() => {
+            const hasFilters = Boolean(query.trim() || (tab === "vault" && (typeFilter !== "all" || tagFilter)));
+            return (
+              <div className="surface-card border-dashed p-12 text-center space-y-3">
+                <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+                  {hasFilters ? (
+                    <Search className="h-5 w-5" />
+                  ) : tab === "favorites" ? (
+                    <Star className="h-5 w-5" />
+                  ) : (
+                    <Inbox className="h-5 w-5" />
+                  )}
+                </div>
+                <div className="space-y-1">
+                  <p className="text-sm font-medium">
+                    {hasFilters ? "Ничего не найдено" : tab === "favorites" ? "В избранном пока пусто" : "Пока пусто"}
+                  </p>
+                  <p className="mx-auto max-w-sm text-xs text-muted-foreground leading-relaxed">
+                    {hasFilters
+                      ? "Попробуйте изменить запрос или сбросить активные фильтры."
+                      : tab === "collection"
+                        ? "Нажмите иконку папки на любой записи в Vault или группе (если разрешено), чтобы добавить сюда."
+                        : tab === "favorites"
+                          ? "Нажмите звёздочку на любой записи, чтобы добавить её в Избранное."
+                          : "Отправьте текст, ссылку, голосовое или файл выше."}
+                  </p>
+                </div>
+                {hasFilters ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setQuery("");
+                      setTypeFilter("all");
+                      setTagFilter("");
+                    }}
+                  >
+                    Сбросить фильтры
+                  </Button>
+                ) : tab === "favorites" ? (
+                  <Button type="button" size="sm" variant="outline" onClick={() => router.push("/")}>
+                    Перейти в Vault
+                  </Button>
+                ) : null}
+              </div>
+            );
+          })()
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {items.map((item) => (

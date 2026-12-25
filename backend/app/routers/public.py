@@ -1,14 +1,15 @@
 from datetime import datetime, timedelta, timezone
 import uuid
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, Header, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.database import get_db
-from app.core.deps import purge_expired_items, reveal_and_maybe_burn_item, serialize_items
+from app.core.deps import is_item_expired, purge_expired_items_bg, reveal_and_maybe_burn_item, serialize_items
+from app.core.rate_limit import rate_limit
 from app.core.security import hash_password, verify_password
 from app.models.models import Group, Item
-from app.routers.items import _enrich_opengraph_bg
+from app.routers.items import _enrich_opengraph_bg, _validate_link_url
 from app.schemas.schemas import (
     DownloadUrlResponse,
     GuestItemCreateRequest,
@@ -25,6 +26,7 @@ from app.services.storage import (
     build_file_key,
     create_presigned_download_url,
     create_presigned_upload_url,
+    validate_file_key,
 )
 
 router = APIRouter(prefix="/api/public/groups", tags=["public-guest"])
@@ -48,21 +50,30 @@ def check_group_pin(group: Group, pin: str | None) -> None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="INVALID_PIN")
 
 
-@router.get("/{public_token}", response_model=PublicGroupResponse)
+@router.get(
+    "/{public_token}",
+    response_model=PublicGroupResponse,
+    dependencies=[Depends(rate_limit("public_group", limit=60, window_seconds=60))],
+)
 async def get_public_group(
     public_token: str,
+    background_tasks: BackgroundTasks,
     pin: str | None = Query(default=None),
     x_group_pin: str | None = Header(default=None),
     x_viewer_id: str | None = Header(default=None),
     db: AsyncSession = Depends(get_db),
 ):
-    await purge_expired_items(db)
+    background_tasks.add_task(purge_expired_items_bg)
     group = await _get_public_group(db, public_token)
     check_group_pin(group, x_group_pin or pin)
 
+    now = datetime.now(timezone.utc)
     res = await db.execute(
         select(Item)
-        .where(Item.group_id == group.id)
+        .where(
+            Item.group_id == group.id,
+            or_(Item.expires_at.is_(None), Item.expires_at > now),
+        )
         .order_by(Item.is_pinned.desc(), Item.created_at.desc())
         .limit(100)
     )
@@ -80,7 +91,11 @@ async def get_public_group(
     )
 
 
-@router.post("/{public_token}/presign-upload", response_model=PresignUploadResponse)
+@router.post(
+    "/{public_token}/presign-upload",
+    response_model=PresignUploadResponse,
+    dependencies=[Depends(rate_limit("public_group_write", limit=60, window_seconds=60))],
+)
 async def guest_presign_upload(
     public_token: str,
     payload: GuestPresignUploadRequest,
@@ -103,7 +118,12 @@ async def guest_presign_upload(
     )
 
 
-@router.post("/{public_token}/items", response_model=ItemResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/{public_token}/items",
+    response_model=ItemResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("public_group_write", limit=60, window_seconds=60))],
+)
 async def guest_create_item(
     public_token: str,
     payload: GuestItemCreateRequest,
@@ -118,10 +138,15 @@ async def guest_create_item(
 
     if payload.type in ("text", "link") and not (payload.content and payload.content.strip()):
         raise HTTPException(status_code=400, detail="Content is required for text and link items")
-    if payload.type == "file" and not payload.file_key:
-        raise HTTPException(status_code=400, detail="file_key is required for file items")
-    if payload.file_size and payload.file_size > settings.GUEST_MAX_FILE_SIZE_BYTES:
-        raise HTTPException(status_code=413, detail="Guest file exceeds 25 MB limit")
+    if payload.type == "link" and payload.content:
+        _validate_link_url(payload.content)
+    if payload.type == "file":
+        if not payload.file_key:
+            raise HTTPException(status_code=400, detail="file_key is required for file items")
+        if not validate_file_key(payload.file_key, f"groups/{group.id}/guest"):
+            raise HTTPException(status_code=403, detail="Invalid file_key for guest upload")
+        if payload.file_size and payload.file_size > settings.GUEST_MAX_FILE_SIZE_BYTES:
+            raise HTTPException(status_code=413, detail="Guest file exceeds 25 MB limit")
 
     clean_tags = list(dict.fromkeys(t.strip().lstrip("#") for t in payload.tags if t.strip()))[:10]
     guest_name = (payload.guest_author_name or "Guest").strip()[:48] or "Guest"
@@ -140,10 +165,10 @@ async def guest_create_item(
         type=payload.type,
         title=payload.title.strip() if payload.title else None,
         content=payload.content.strip() if payload.content else None,
-        file_key=payload.file_key,
-        file_name=payload.file_name,
-        file_mime=payload.file_mime,
-        file_size=payload.file_size,
+        file_key=payload.file_key if payload.type == "file" else None,
+        file_name=payload.file_name if payload.type == "file" else None,
+        file_mime=payload.file_mime if payload.type == "file" else None,
+        file_size=payload.file_size if payload.type == "file" else None,
         tags=clean_tags,
         is_pinned=False,
         view_once=payload.view_once,
@@ -191,7 +216,7 @@ async def guest_download_url(
     group = await _get_public_group(db, public_token)
     check_group_pin(group, x_group_pin or pin)
     item = await db.get(Item, item_id)
-    if not item or item.group_id != group.id:
+    if not item or item.group_id != group.id or is_item_expired(item):
         raise HTTPException(status_code=404, detail="Item not found in this group")
     if item.view_once or item.pin_hash or item.max_views is not None:
         raise HTTPException(status_code=403, detail="Protected items can only be opened via reveal")
@@ -204,7 +229,11 @@ async def guest_download_url(
     return DownloadUrlResponse(download_url=url, expires_in=settings.PRESIGNED_EXPIRE_SECONDS)
 
 
-@router.post("/{public_token}/items/{item_id}/reveal", response_model=ItemRevealResponse)
+@router.post(
+    "/{public_token}/items/{item_id}/reveal",
+    response_model=ItemRevealResponse,
+    dependencies=[Depends(rate_limit("public_group_reveal", limit=60, window_seconds=60))],
+)
 async def guest_reveal_item(
     public_token: str,
     item_id: uuid.UUID,
@@ -217,7 +246,7 @@ async def guest_reveal_item(
     group = await _get_public_group(db, public_token)
     check_group_pin(group, x_group_pin)
     item = await db.get(Item, item_id)
-    if not item or item.group_id != group.id:
+    if not item or item.group_id != group.id or is_item_expired(item):
         raise HTTPException(status_code=404, detail="Item not found or already burned")
     resp = await reveal_and_maybe_burn_item(
         db,

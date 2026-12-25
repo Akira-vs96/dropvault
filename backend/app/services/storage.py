@@ -1,9 +1,13 @@
+import asyncio
+from functools import lru_cache
+import logging
 import re
 import uuid
 import boto3
 from botocore.config import Config
 from app.core.config import get_settings
 
+logger = logging.getLogger(__name__)
 settings = get_settings()
 
 _SAFE_NAME_RE = re.compile(r"[^a-zA-Z0-9._-]+")
@@ -19,17 +23,36 @@ def build_file_key(scope_prefix: str, file_name: str) -> str:
     return f"{scope_prefix}/{uuid.uuid4().hex}_{safe}"
 
 
-def _get_s3_client():
-    if not (settings.S3_ENDPOINT_URL and settings.S3_ACCESS_KEY_ID and settings.S3_SECRET_ACCESS_KEY):
-        return None
+def validate_file_key(file_key: str, expected_prefix: str) -> bool:
+    """Validate that a client-submitted file_key stays strictly within expected_prefix."""
+    if not file_key or len(file_key) > 512:
+        return False
+    if "\\" in file_key or ".." in file_key.split("/") or any(ord(ch) < 32 for ch in file_key):
+        return False
+    prefix = expected_prefix if expected_prefix.endswith("/") else f"{expected_prefix}/"
+    if not file_key.startswith(prefix):
+        return False
+    remainder = file_key[len(prefix) :]
+    return bool(remainder) and not remainder.startswith("/")
+
+
+@lru_cache(maxsize=1)
+def _build_s3_client(endpoint_url: str, access_key: str, secret_key: str, region: str):
     return boto3.client(
         "s3",
-        endpoint_url=settings.S3_ENDPOINT_URL,
-        aws_access_key_id=settings.S3_ACCESS_KEY_ID,
-        aws_secret_access_key=settings.S3_SECRET_ACCESS_KEY,
-        region_name=settings.S3_REGION,
+        endpoint_url=endpoint_url,
+        aws_access_key_id=access_key,
+        aws_secret_access_key=secret_key,
+        region_name=region,
         config=Config(signature_version="s3v4"),
     )
+
+
+def _get_s3_client():
+    s = get_settings()
+    if not (s.S3_ENDPOINT_URL and s.S3_ACCESS_KEY_ID and s.S3_SECRET_ACCESS_KEY):
+        return None
+    return _build_s3_client(s.S3_ENDPOINT_URL, s.S3_ACCESS_KEY_ID, s.S3_SECRET_ACCESS_KEY, s.S3_REGION)
 
 
 def create_presigned_upload_url(file_key: str, content_type: str) -> str:
@@ -80,4 +103,10 @@ def delete_object(file_key: str) -> None:
     try:
         client.delete_object(Bucket=settings.S3_BUCKET_NAME, Key=file_key)
     except Exception:
-        pass
+        logger.warning("Failed to delete S3 object %s", file_key, exc_info=True)
+
+
+async def delete_object_async(file_key: str) -> None:
+    if not file_key:
+        return
+    await asyncio.to_thread(delete_object, file_key)

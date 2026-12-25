@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 import uuid
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 
 # ---------- Auth ----------
@@ -76,17 +76,15 @@ ItemType = Literal["text", "link", "file"]
 class ItemCreateRequest(BaseModel):
     type: ItemType
     title: str | None = Field(default=None, max_length=255)
-    content: str | None = None
+    content: str | None = Field(default=None, max_length=100_000)
     group_id: uuid.UUID | None = None
-    file_key: str | None = None
-    file_name: str | None = None
-    file_mime: str | None = None
-    file_size: int | None = None
+    file_key: str | None = Field(default=None, max_length=512)
+    file_name: str | None = Field(default=None, max_length=255)
+    file_mime: str | None = Field(default=None, max_length=128)
+    file_size: int | None = Field(default=None, ge=1)
     tags: list[str] = Field(default_factory=list, max_length=20)
     is_pinned: bool = False
     view_once: bool = False
-    view_once_duration_sec: int | None = None
-    view_once_after_audio: bool = False
     view_once_duration_sec: int | None = Field(default=None, ge=1, le=180)
     view_once_after_audio: bool = False
     pin: str | None = Field(default=None, max_length=32)
@@ -97,16 +95,14 @@ class ItemCreateRequest(BaseModel):
 class GuestItemCreateRequest(BaseModel):
     type: ItemType
     title: str | None = Field(default=None, max_length=255)
-    content: str | None = None
+    content: str | None = Field(default=None, max_length=100_000)
     guest_author_name: str | None = Field(default="Guest", max_length=48)
-    file_key: str | None = None
-    file_name: str | None = None
-    file_mime: str | None = None
-    file_size: int | None = None
+    file_key: str | None = Field(default=None, max_length=512)
+    file_name: str | None = Field(default=None, max_length=255)
+    file_mime: str | None = Field(default=None, max_length=128)
+    file_size: int | None = Field(default=None, ge=1)
     tags: list[str] = Field(default_factory=list, max_length=10)
     view_once: bool = False
-    view_once_duration_sec: int | None = None
-    view_once_after_audio: bool = False
     view_once_duration_sec: int | None = Field(default=None, ge=1, le=180)
     view_once_after_audio: bool = False
     pin: str | None = Field(default=None, max_length=32)
@@ -116,7 +112,7 @@ class GuestItemCreateRequest(BaseModel):
 
 class ItemUpdateRequest(BaseModel):
     title: str | None = Field(default=None, max_length=255)
-    content: str | None = None
+    content: str | None = Field(default=None, max_length=100_000)
     tags: list[str] | None = Field(default=None, max_length=20)
     is_pinned: bool | None = None
     expires_in_minutes: int | None = Field(default=None, ge=1, le=43200)
@@ -140,6 +136,14 @@ class ReactionToggleRequest(BaseModel):
 class CommentCreateRequest(BaseModel):
     body: str = Field(min_length=1, max_length=1000)
     guest_author_name: str | None = Field(default="Guest", max_length=48)
+
+    @field_validator("body")
+    @classmethod
+    def body_not_blank(cls, v: str) -> str:
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("Comment body cannot be blank")
+        return stripped
 
 
 class CommentResponse(BaseModel):
@@ -225,6 +229,14 @@ class GroupCreateRequest(BaseModel):
     pin: str | None = Field(default=None, max_length=32)
     default_invite_role: InviteRole = "editor"
 
+    @field_validator("name")
+    @classmethod
+    def name_not_blank(cls, v: str) -> str:
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("Group name cannot be blank")
+        return stripped
+
 
 class GroupUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=80)
@@ -235,6 +247,16 @@ class GroupUpdateRequest(BaseModel):
     pin: str | None = Field(default=None, max_length=32)
     clear_pin: bool = False
     default_invite_role: InviteRole | None = None
+
+    @field_validator("name")
+    @classmethod
+    def name_not_blank(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("Group name cannot be blank")
+        return stripped
 
 
 class GroupMemberInviteRequest(BaseModel):
@@ -289,12 +311,30 @@ class PublicGroupResponse(BaseModel):
 # ---------- Collections (Named Favorites / Folders) ----------
 class CollectionCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=60)
-    color: str = Field(default="#6366F1", max_length=16)
+    color: str = Field(default="#6366F1", pattern=r"^#[0-9a-fA-F]{6}$")
+
+    @field_validator("name")
+    @classmethod
+    def name_not_blank(cls, v: str) -> str:
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("Collection name cannot be blank")
+        return stripped
 
 
 class CollectionUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=60)
-    color: str | None = Field(default=None, max_length=16)
+    color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+
+    @field_validator("name")
+    @classmethod
+    def name_not_blank(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("Collection name cannot be blank")
+        return stripped
 
 
 class CollectionResponse(BaseModel):
@@ -310,3 +350,10 @@ class PushSubscriptionRequest(BaseModel):
     endpoint: str = Field(min_length=1, max_length=2000)
     p256dh: str = Field(min_length=1, max_length=255)
     auth: str = Field(min_length=1, max_length=255)
+
+    @field_validator("endpoint")
+    @classmethod
+    def endpoint_https(cls, v: str) -> str:
+        if not v.startswith("https://"):
+            raise ValueError("Push endpoint must use HTTPS")
+        return v
