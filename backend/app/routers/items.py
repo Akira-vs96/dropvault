@@ -10,6 +10,7 @@ from app.core.database import AsyncSessionLocal, get_db
 from app.core.deps import (
     ensure_can_access_item,
     get_current_user,
+    get_global_storage_used_bytes,
     is_item_expired,
     purge_expired_items_bg,
     remove_item_with_storage,
@@ -17,6 +18,7 @@ from app.core.deps import (
     reveal_and_maybe_burn_item,
     serialize_items,
 )
+from app.core.rate_limit import rate_limit
 from app.core.security import hash_password
 from app.models.models import Group, GroupMember, Item, User
 from app.schemas.schemas import (
@@ -38,6 +40,8 @@ from app.services.storage import (
     create_presigned_download_url,
     create_presigned_upload_url,
     delete_object_async,
+    head_object_size_async,
+    is_s3_configured,
     validate_file_key,
 )
 
@@ -68,7 +72,11 @@ async def _enrich_opengraph_bg(item_id: uuid.UUID, url: str) -> None:
         await session.commit()
 
 
-@router.post("/storage/presign-upload", response_model=PresignUploadResponse)
+@router.post(
+    "/storage/presign-upload",
+    response_model=PresignUploadResponse,
+    dependencies=[Depends(rate_limit("presign_upload", limit=30, window_seconds=60))],
+)
 async def presign_upload(
     payload: PresignUploadRequest,
     current_user: User = Depends(get_current_user),
@@ -80,6 +88,10 @@ async def presign_upload(
     if current_user.storage_used_bytes + payload.file_size > current_user.storage_quota_bytes:
         raise HTTPException(status_code=413, detail="Personal storage quota exceeded")
 
+    global_used = await get_global_storage_used_bytes(db)
+    if global_used + payload.file_size > settings.GLOBAL_STORAGE_QUOTA_BYTES:
+        raise HTTPException(status_code=507, detail="Cloud storage limit reached (2.5 GB)")
+
     if payload.group_id:
         await require_group_member(db, payload.group_id, current_user.id, min_roles=("owner", "editor"))
         prefix = f"groups/{payload.group_id}"
@@ -87,7 +99,7 @@ async def presign_upload(
         prefix = f"users/{current_user.id}"
 
     file_key = build_file_key(prefix, payload.file_name)
-    upload_url = create_presigned_upload_url(file_key, payload.file_mime)
+    upload_url = create_presigned_upload_url(file_key, payload.file_mime, content_length=payload.file_size)
     return PresignUploadResponse(
         upload_url=upload_url,
         file_key=file_key,
@@ -205,7 +217,12 @@ async def _publish_item_event(db: AsyncSession, item: Item, event_type: str, ext
         realtime_hub.publish(f"user:{item.owner_id}", event_type, data)
 
 
-@router.post("/items", response_model=ItemResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/items",
+    response_model=ItemResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("items_create", limit=60, window_seconds=60))],
+)
 async def create_item(
     payload: ItemCreateRequest,
     background_tasks: BackgroundTasks,
@@ -216,6 +233,7 @@ async def create_item(
     if payload.group_id:
         group_obj, _ = await require_group_member(db, payload.group_id, current_user.id, min_roles=("owner", "editor"))
 
+    effective_file_size: int | None = payload.file_size
     if payload.type in ("text", "link") and not (payload.content and payload.content.strip()):
         raise HTTPException(status_code=400, detail="Content is required for text and link items")
     if payload.type == "link" and payload.content:
@@ -226,13 +244,30 @@ async def create_item(
         expected_prefix = f"groups/{payload.group_id}" if payload.group_id else f"users/{current_user.id}"
         if not validate_file_key(payload.file_key, expected_prefix):
             raise HTTPException(status_code=403, detail="Invalid file_key for target scope")
-        if payload.file_size and payload.file_size > settings.MAX_FILE_SIZE_BYTES:
+        if is_s3_configured():
+            try:
+                actual_size = await head_object_size_async(payload.file_key)
+            except FileNotFoundError:
+                raise HTTPException(status_code=400, detail="Uploaded file not found in storage")
+            if actual_size is not None:
+                effective_file_size = actual_size
+        if effective_file_size and effective_file_size > settings.MAX_FILE_SIZE_BYTES:
+            if is_s3_configured():
+                await delete_object_async(payload.file_key)
             raise HTTPException(status_code=413, detail="File exceeds 100 MB limit")
         if (
-            payload.file_size
-            and current_user.storage_used_bytes + payload.file_size > current_user.storage_quota_bytes
+            effective_file_size
+            and current_user.storage_used_bytes + effective_file_size > current_user.storage_quota_bytes
         ):
+            if is_s3_configured():
+                await delete_object_async(payload.file_key)
             raise HTTPException(status_code=413, detail="Personal storage quota exceeded")
+        if effective_file_size:
+            global_used = await get_global_storage_used_bytes(db)
+            if global_used + effective_file_size > settings.GLOBAL_STORAGE_QUOTA_BYTES:
+                if is_s3_configured():
+                    await delete_object_async(payload.file_key)
+                raise HTTPException(status_code=507, detail="Cloud storage limit reached (2.5 GB)")
 
     clean_tags = list(dict.fromkeys(t.strip().lstrip("#") for t in payload.tags if t.strip()))[:20]
     expires_at = (
@@ -252,7 +287,7 @@ async def create_item(
         file_key=payload.file_key if payload.type == "file" else None,
         file_name=payload.file_name if payload.type == "file" else None,
         file_mime=payload.file_mime if payload.type == "file" else None,
-        file_size=payload.file_size if payload.type == "file" else None,
+        file_size=effective_file_size if payload.type == "file" else None,
         tags=clean_tags,
         is_pinned=payload.is_pinned,
         view_once=payload.view_once,
@@ -264,8 +299,8 @@ async def create_item(
     )
     db.add(item)
 
-    if payload.type == "file" and payload.file_size and payload.file_size > 0:
-        current_user.storage_used_bytes += payload.file_size
+    if payload.type == "file" and effective_file_size and effective_file_size > 0:
+        current_user.storage_used_bytes += effective_file_size
 
     await db.commit()
     await db.refresh(item)
@@ -437,7 +472,11 @@ async def delete_item(
         realtime_hub.publish(f"user:{o_id}", "item_deleted", {"item_id": str(i_id)})
 
 
-@router.get("/items/{item_id}/download-url", response_model=DownloadUrlResponse)
+@router.get(
+    "/items/{item_id}/download-url",
+    response_model=DownloadUrlResponse,
+    dependencies=[Depends(rate_limit("download_url", limit=120, window_seconds=60))],
+)
 async def get_download_url(
     item_id: uuid.UUID,
     inline: bool = Query(default=False),

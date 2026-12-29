@@ -324,3 +324,118 @@ async def test_batched_endpoints_and_rate_limit():
             r = await client.post("/api/auth/login", json={"login": "nobody", "password": "wrong"})
             statuses.append(r.status_code)
         assert 429 in statuses
+
+
+@pytest.mark.asyncio
+async def test_presign_signs_content_length_and_free_tier_quotas():
+    from app.services import storage
+
+    # 1. Verify boto3 generate_presigned_url receives exact ContentLength
+    captured: dict = {}
+
+    class FakeS3:
+        def generate_presigned_url(self, op, Params, ExpiresIn):
+            captured["op"] = op
+            captured["params"] = Params
+            captured["expires_in"] = ExpiresIn
+            return "https://r2.example/signed"
+
+    with patch.object(storage, "_get_s3_client", return_value=FakeS3()):
+        url = storage.create_presigned_upload_url("users/u/file.bin", "application/octet-stream", content_length=12345)
+        assert url == "https://r2.example/signed"
+        assert captured["op"] == "put_object"
+        assert captured["params"]["ContentLength"] == 12345
+        assert captured["params"]["ContentType"] == "application/octet-stream"
+
+    # 2. Global 2.5 GB cap -> 507 on user presign & create, guest presign & create
+    #    Guest group 100 MB cap -> 413, and guest file defaults to expiration.
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        alice_id, alice_h = await _register(client, "alice@example.com", "alice")
+        g = (await client.post("/api/groups", headers=alice_h, json={"name": "Pub", "visibility": "public_drop"})).json()
+        grp_id = g["id"]
+        pub_token = g["public_token"]
+
+        # Guest file drop gets default TTL
+        guest_item = await client.post(
+            f"/api/public/groups/{pub_token}/items",
+            json={
+                "type": "file",
+                "file_key": f"groups/{grp_id}/guest/demo.bin",
+                "file_name": "demo.bin",
+                "file_mime": "application/octet-stream",
+                "file_size": 1000,
+            },
+        )
+        assert guest_item.status_code == 201
+        assert guest_item.json()["expires_at"] is not None
+
+        # Exceed guest per-group 100 MB quota -> 413
+        with patch("app.routers.public.get_group_guest_storage_used_bytes", return_value=99_000_000):
+            r = await client.post(
+                f"/api/public/groups/{pub_token}/presign-upload",
+                json={"file_name": "big.bin", "file_mime": "application/octet-stream", "file_size": 2_000_000},
+            )
+            assert r.status_code == 413
+
+        # Exceed global 2.5 GB quota -> 507 on both user and guest
+        with patch("app.routers.items.get_global_storage_used_bytes", return_value=2_499_999_000):
+            r_user_pre = await client.post(
+                "/api/storage/presign-upload",
+                headers=alice_h,
+                json={"file_name": "a.bin", "file_mime": "application/octet-stream", "file_size": 2000},
+            )
+            assert r_user_pre.status_code == 507
+
+        with patch("app.routers.public.get_global_storage_used_bytes", return_value=2_499_999_000):
+            r_guest_pre = await client.post(
+                f"/api/public/groups/{pub_token}/presign-upload",
+                json={"file_name": "a.bin", "file_mime": "application/octet-stream", "file_size": 2000},
+            )
+            assert r_guest_pre.status_code == 507
+
+        # 3. head_object_size_async oversize / quota breach deletes R2 object and rejects
+        deleted_keys: list[str] = []
+
+        async def fake_delete(k: str):
+            deleted_keys.append(k)
+
+        with (
+            patch("app.routers.items.is_s3_configured", return_value=True),
+            patch("app.routers.items.head_object_size_async", return_value=200_000_000),
+            patch("app.routers.items.delete_object_async", side_effect=fake_delete),
+        ):
+            r_over = await client.post(
+                "/api/items",
+                headers=alice_h,
+                json={
+                    "type": "file",
+                    "file_key": f"users/{alice_id}/spoofed.bin",
+                    "file_name": "spoofed.bin",
+                    "file_mime": "application/octet-stream",
+                    "file_size": 100,
+                },
+            )
+            assert r_over.status_code == 413
+            assert deleted_keys == [f"users/{alice_id}/spoofed.bin"]
+
+        deleted_keys.clear()
+        with (
+            patch("app.routers.items.is_s3_configured", return_value=True),
+            patch("app.routers.items.head_object_size_async", return_value=5000),
+            patch("app.routers.items.get_global_storage_used_bytes", return_value=2_499_999_000),
+            patch("app.routers.items.delete_object_async", side_effect=fake_delete),
+        ):
+            r_507 = await client.post(
+                "/api/items",
+                headers=alice_h,
+                json={
+                    "type": "file",
+                    "file_key": f"users/{alice_id}/over.bin",
+                    "file_name": "over.bin",
+                    "file_mime": "application/octet-stream",
+                    "file_size": 100,
+                },
+            )
+            assert r_507.status_code == 507
+            assert deleted_keys == [f"users/{alice_id}/over.bin"]

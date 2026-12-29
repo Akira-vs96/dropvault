@@ -25,6 +25,38 @@ def is_item_expired(item: Item, now: datetime | None = None) -> bool:
     return exp <= ref
 
 
+async def get_global_storage_used_bytes(db: AsyncSession) -> int:
+    """Total active file bytes across all users and guest uploads."""
+    from sqlalchemy import or_
+
+    now = datetime.now(timezone.utc)
+    res = await db.execute(
+        select(func.coalesce(func.sum(Item.file_size), 0)).where(
+            Item.type == "file",
+            Item.file_size.is_not(None),
+            or_(Item.expires_at.is_(None), Item.expires_at > now),
+        )
+    )
+    return int(res.scalar_one() or 0)
+
+
+async def get_group_guest_storage_used_bytes(db: AsyncSession, group_id: uuid.UUID) -> int:
+    """Total active guest-uploaded file bytes inside a specific public_drop group."""
+    from sqlalchemy import or_
+
+    now = datetime.now(timezone.utc)
+    res = await db.execute(
+        select(func.coalesce(func.sum(Item.file_size), 0)).where(
+            Item.group_id == group_id,
+            Item.owner_id.is_(None),
+            Item.type == "file",
+            Item.file_size.is_not(None),
+            or_(Item.expires_at.is_(None), Item.expires_at > now),
+        )
+    )
+    return int(res.scalar_one() or 0)
+
+
 async def get_current_user(
     creds: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: AsyncSession = Depends(get_db),
