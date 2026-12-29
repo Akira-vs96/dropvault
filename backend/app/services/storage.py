@@ -5,6 +5,7 @@ import re
 import uuid
 import boto3
 from botocore.config import Config
+from botocore.exceptions import ClientError
 from app.core.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -55,18 +56,32 @@ def _get_s3_client():
     return _build_s3_client(s.S3_ENDPOINT_URL, s.S3_ACCESS_KEY_ID, s.S3_SECRET_ACCESS_KEY, s.S3_REGION)
 
 
-def create_presigned_upload_url(file_key: str, content_type: str) -> str:
+def is_s3_configured() -> bool:
+    s = get_settings()
+    if s.ENVIRONMENT.lower() == "test":
+        return False
+    return _get_s3_client() is not None
+
+
+def create_presigned_upload_url(
+    file_key: str,
+    content_type: str,
+    content_length: int | None = None,
+) -> str:
     client = _get_s3_client()
     if client is None:
         # Local/test fallback URL when R2 credentials are not yet configured
         return f"https://storage.local.dropvault/presigned-put/{file_key}"
+    params: dict = {
+        "Bucket": settings.S3_BUCKET_NAME,
+        "Key": file_key,
+        "ContentType": content_type,
+    }
+    if content_length is not None and content_length > 0:
+        params["ContentLength"] = int(content_length)
     return client.generate_presigned_url(
         "put_object",
-        Params={
-            "Bucket": settings.S3_BUCKET_NAME,
-            "Key": file_key,
-            "ContentType": content_type,
-        },
+        Params=params,
         ExpiresIn=settings.PRESIGNED_EXPIRE_SECONDS,
     )
 
@@ -110,3 +125,24 @@ async def delete_object_async(file_key: str) -> None:
     if not file_key:
         return
     await asyncio.to_thread(delete_object, file_key)
+
+
+def head_object_size(file_key: str) -> int | None:
+    """Return actual stored object size in bytes via S3 HEAD, or None when S3 is unconfigured."""
+    client = _get_s3_client()
+    if client is None or not file_key:
+        return None
+    try:
+        resp = client.head_object(Bucket=settings.S3_BUCKET_NAME, Key=file_key)
+    except ClientError as exc:
+        code = str(exc.response.get("Error", {}).get("Code", ""))
+        if code in ("404", "NoSuchKey", "NotFound"):
+            raise FileNotFoundError(f"Object not found: {file_key}") from exc
+        raise
+    return int(resp["ContentLength"])
+
+
+async def head_object_size_async(file_key: str) -> int | None:
+    if not file_key:
+        return None
+    return await asyncio.to_thread(head_object_size, file_key)

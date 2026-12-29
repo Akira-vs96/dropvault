@@ -5,7 +5,14 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.database import get_db
-from app.core.deps import is_item_expired, purge_expired_items_bg, reveal_and_maybe_burn_item, serialize_items
+from app.core.deps import (
+    get_global_storage_used_bytes,
+    get_group_guest_storage_used_bytes,
+    is_item_expired,
+    purge_expired_items_bg,
+    reveal_and_maybe_burn_item,
+    serialize_items,
+)
 from app.core.rate_limit import rate_limit
 from app.core.security import hash_password, verify_password
 from app.models.models import Group, Item
@@ -26,6 +33,9 @@ from app.services.storage import (
     build_file_key,
     create_presigned_download_url,
     create_presigned_upload_url,
+    delete_object_async,
+    head_object_size_async,
+    is_s3_configured,
     validate_file_key,
 )
 
@@ -94,7 +104,7 @@ async def get_public_group(
 @router.post(
     "/{public_token}/presign-upload",
     response_model=PresignUploadResponse,
-    dependencies=[Depends(rate_limit("public_group_write", limit=60, window_seconds=60))],
+    dependencies=[Depends(rate_limit("public_group_write", limit=15, window_seconds=60))],
 )
 async def guest_presign_upload(
     public_token: str,
@@ -109,8 +119,16 @@ async def guest_presign_upload(
     if payload.file_size > settings.GUEST_MAX_FILE_SIZE_BYTES:
         raise HTTPException(status_code=413, detail="Guest file exceeds 25 MB limit")
 
+    guest_used = await get_group_guest_storage_used_bytes(db, group.id)
+    if guest_used + payload.file_size > settings.GUEST_GROUP_STORAGE_QUOTA_BYTES:
+        raise HTTPException(status_code=413, detail="Guest upload quota exceeded for this group (100 MB)")
+
+    global_used = await get_global_storage_used_bytes(db)
+    if global_used + payload.file_size > settings.GLOBAL_STORAGE_QUOTA_BYTES:
+        raise HTTPException(status_code=507, detail="Cloud storage limit reached (2.5 GB)")
+
     file_key = build_file_key(f"groups/{group.id}/guest", payload.file_name)
-    upload_url = create_presigned_upload_url(file_key, payload.file_mime)
+    upload_url = create_presigned_upload_url(file_key, payload.file_mime, content_length=payload.file_size)
     return PresignUploadResponse(
         upload_url=upload_url,
         file_key=file_key,
@@ -136,6 +154,7 @@ async def guest_create_item(
     if group.visibility != "public_drop":
         raise HTTPException(status_code=403, detail="This shared group is view-only for guests")
 
+    effective_file_size: int | None = payload.file_size
     if payload.type in ("text", "link") and not (payload.content and payload.content.strip()):
         raise HTTPException(status_code=400, detail="Content is required for text and link items")
     if payload.type == "link" and payload.content:
@@ -145,14 +164,37 @@ async def guest_create_item(
             raise HTTPException(status_code=400, detail="file_key is required for file items")
         if not validate_file_key(payload.file_key, f"groups/{group.id}/guest"):
             raise HTTPException(status_code=403, detail="Invalid file_key for guest upload")
-        if payload.file_size and payload.file_size > settings.GUEST_MAX_FILE_SIZE_BYTES:
+        if is_s3_configured():
+            try:
+                actual_size = await head_object_size_async(payload.file_key)
+            except FileNotFoundError:
+                raise HTTPException(status_code=400, detail="Uploaded file not found in storage")
+            if actual_size is not None:
+                effective_file_size = actual_size
+        if effective_file_size and effective_file_size > settings.GUEST_MAX_FILE_SIZE_BYTES:
+            if is_s3_configured():
+                await delete_object_async(payload.file_key)
             raise HTTPException(status_code=413, detail="Guest file exceeds 25 MB limit")
+        if effective_file_size:
+            guest_used = await get_group_guest_storage_used_bytes(db, group.id)
+            if guest_used + effective_file_size > settings.GUEST_GROUP_STORAGE_QUOTA_BYTES:
+                if is_s3_configured():
+                    await delete_object_async(payload.file_key)
+                raise HTTPException(status_code=413, detail="Guest upload quota exceeded for this group (100 MB)")
+            global_used = await get_global_storage_used_bytes(db)
+            if global_used + effective_file_size > settings.GLOBAL_STORAGE_QUOTA_BYTES:
+                if is_s3_configured():
+                    await delete_object_async(payload.file_key)
+                raise HTTPException(status_code=507, detail="Cloud storage limit reached (2.5 GB)")
 
     clean_tags = list(dict.fromkeys(t.strip().lstrip("#") for t in payload.tags if t.strip()))[:10]
     guest_name = (payload.guest_author_name or "Guest").strip()[:48] or "Guest"
+    effective_expire_minutes = payload.expires_in_minutes or (
+        settings.GUEST_DEFAULT_EXPIRE_MINUTES if payload.type == "file" else None
+    )
     expires_at = (
-        datetime.now(timezone.utc) + timedelta(minutes=payload.expires_in_minutes)
-        if payload.expires_in_minutes
+        datetime.now(timezone.utc) + timedelta(minutes=effective_expire_minutes)
+        if effective_expire_minutes
         else None
     )
     pin_hash = hash_password(payload.pin.strip()) if payload.pin and payload.pin.strip() else None
@@ -168,7 +210,7 @@ async def guest_create_item(
         file_key=payload.file_key if payload.type == "file" else None,
         file_name=payload.file_name if payload.type == "file" else None,
         file_mime=payload.file_mime if payload.type == "file" else None,
-        file_size=payload.file_size if payload.type == "file" else None,
+        file_size=effective_file_size if payload.type == "file" else None,
         tags=clean_tags,
         is_pinned=False,
         view_once=payload.view_once,
@@ -204,7 +246,11 @@ async def guest_create_item(
     return serialized[0]
 
 
-@router.get("/{public_token}/items/{item_id}/download-url", response_model=DownloadUrlResponse)
+@router.get(
+    "/{public_token}/items/{item_id}/download-url",
+    response_model=DownloadUrlResponse,
+    dependencies=[Depends(rate_limit("public_download", limit=60, window_seconds=60))],
+)
 async def guest_download_url(
     public_token: str,
     item_id: uuid.UUID,

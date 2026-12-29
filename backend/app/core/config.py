@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     MAX_FILE_SIZE_BYTES: int = 104857600  # 100 MB
     GUEST_MAX_FILE_SIZE_BYTES: int = 26214400  # 25 MB
     DEFAULT_STORAGE_QUOTA_BYTES: int = 524288000  # 500 MB per user
+    GLOBAL_STORAGE_QUOTA_BYTES: int = 2_500_000_000  # 2.5 GB decimal hard cap for dropvault-files
+    GUEST_GROUP_STORAGE_QUOTA_BYTES: int = 100_000_000  # 100 MB per public_drop group for guests
+    GUEST_DEFAULT_EXPIRE_MINUTES: int = 10_080  # 7 days default TTL for guest file drops
 
     VAPID_PUBLIC_KEY: str = ""
     VAPID_PRIVATE_KEY: str = ""
